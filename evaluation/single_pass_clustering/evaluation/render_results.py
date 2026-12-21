@@ -10,7 +10,6 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BEGIN, END = "<!-- RESULTS:BEGIN -->", "<!-- RESULTS:END -->"
-DRIVERS = [("d1_s", "Basic"), ("sum_s", "Summed"), ("sumidx_s", "Summed + indexed"), ("sumidxp_s", "Summed + indexed + prepared"), ("d2_s", "Mean + indexed"), ("driver_s", "HadathSQL")]
 
 
 def fmt(v):
@@ -18,15 +17,15 @@ def fmt(v):
         return "–"
     if v == "TIMEOUT":
         return "> limit"
+    if v == "ERROR":
+        return "error"
     try:
         return f"{float(v):.2f}"
     except ValueError:
         return v
 
 
-# Current setting names first; the runs before 2026-10-22 used "tweets" and "news".
-SETTINGS = [("synthetic_tweets", "Synthetic-Tweets"), ("synthetic_news", "Synthetic-News"),
-            ("tweets", "Tweets (synthetic)"), ("news", "News (synthetic)")]
+SETTINGS = [("synthetic_tweets", "Synthetic-Tweets"), ("synthetic_news", "Synthetic-News")]
 
 
 def section(prefix, methods, title, note):
@@ -61,7 +60,10 @@ def section(prefix, methods, title, note):
 ABLATION = [("driver_s", "HadathSQL"), ("noidx_s", "without indexes"), ("mean_s", "without summed centroids"),
          ("noprep_s", "without prepared statements"),
             ("noopt_s", "without all three")]
-CTE = [("cte-standard_s", "Standard SQL CTE"), ("driver_s", "HadathSQL (reference)")]
+SMALL = [("driver_s", "HadathSQL (s)"), ("cte-standard_s", "Standard SQL CTE (s)"), ("plpython_s", "PL/Python UDF (s)"),
+         ("driver_mb", "HadathSQL (MB)"), ("cte-standard_mb", "CTE (MB)"), ("plpython_mb", "PL/Python (MB)")]
+LARGE = [("driver_s", "HadathSQL (s)"), ("plpython_s", "PL/Python UDF (s)"),
+         ("driver_mb", "HadathSQL (MB)"), ("plpython_mb", "PL/Python (MB)")]
 
 
 NOTE3 = "Median of up to 3 runs per point (single run when a run takes 60 s or more)."
@@ -71,19 +73,16 @@ def ablation_tables():
     out = section("results_ablation_", ABLATION, "Ablation of the HadathSQL driver",
                   "Settings in ablation.conf. The HadathSQL driver and its ablation variants "
                   "(each without one optimization). " + NOTE3)
-    out += section("results_sumidx_prepared_", DRIVERS[2:4], "Preliminary: summed + indexed vs summed + indexed + prepared", NOTE3)
-    out += section("results_summed_indexed_", DRIVERS[1:3], "Preliminary: summed vs summed + indexed driver", NOTE3)
-    out += section("results_basic_summed_", DRIVERS[:2], "Preliminary: basic vs summed driver", NOTE3)
-    out += section("results_drivers_", DRIVERS, "Preliminary: driver experiment (all drivers)",
-                   NOTE3 + " Drivers after the changes of 2026-10-18.")
     return out
 
 
 def comparison_tables():
-    out = section("results_comparison_cte_", CTE, "Standard SQL CTE vs HadathSQL driver",
-                  "Settings in comparison_cte.conf (smaller data than the ablation). " + NOTE3)
-    out += section("results_cte_laptop_partial_", CTE, "Preliminary: Standard SQL CTE, partial laptop run",
-                   "Run on the laptop, 2026-10-20; stopped when the laptop shut down. To be redone on the remote server.")
+    mem = (" (s): clustering time; (MB): peak private memory (RssAnon) of the method's server process."
+           " No run is stopped; a method whose run took one hour or more was not run at larger sizes. ")
+    out = section("results_comparison_small_", SMALL, "Small sizes: HadathSQL driver, Standard SQL CTE, PL/Python UDF",
+                  "Settings in comparison_small.conf." + mem + NOTE3)
+    out += section("results_comparison_large_", LARGE, "Large sizes: HadathSQL driver, PL/Python UDF",
+                   "Settings in comparison_large.conf." + mem + NOTE3)
     return out
 
 

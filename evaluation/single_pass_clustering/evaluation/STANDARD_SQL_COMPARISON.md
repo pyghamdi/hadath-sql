@@ -1,91 +1,142 @@
-# Single-pass clustering, evaluation 2: HadathSQL against standard SQL
+# Single-pass clustering, evaluation 2: HadathSQL against the baselines
 
-This file covers the comparison of the HadathSQL driver with the same single-pass
-clustering written in standard SQL only, as a recursive CTE, and of HadathSQL's TF-IDF
-stage with the same computation in standard SQL. HadathSQL is compared only with
-standard SQL, not with applications that run outside the database. It is
-separate from the ablation of the HadathSQL driver (`ABLATION.md`), which describes
+This file covers the comparison of the HadathSQL driver with two baselines that compute
+the same single-pass clustering inside the database: a recursive CTE in standard SQL
+only, and one PL/Python UDF (`PLPYTHON_UDF.md`); and of HadathSQL's TF-IDF stage with
+the same computation in standard SQL and in a PL/Python UDF with scikit-learn. HadathSQL is not compared with applications that
+run outside the database. It is separate from the ablation of the HadathSQL driver (`ABLATION.md`), which describes
 the datasets and the server setup used here as well.
 
 | Solution | Status |
 |---|---|
 | HadathSQL driver (`single_pass_clustering/sp_clustering.sql`; key `driver`) | ready |
-| Standard SQL CTE (`prep_cte_standard.sql`, `run_cte_standard.sql`; key `cte-standard`) | ready (`comparison_cte.conf`) |
-| TF-IDF stage in standard SQL (`tfidf_standard.sql`) | ready (`run_tfidf_standard.py`) |
+| Standard SQL CTE (`prep_cte_standard.sql`, `run_cte_standard.sql`; key `cte-standard`) | ready (`comparison_small.conf`) |
+| PL/Python UDF (`udf_plpython_clustering.sql`; key `plpython`) | ready, not yet run in a server (`comparison_small.conf`, `comparison_large.conf`) |
+| TF-IDF stage in standard SQL (`tfidf_standard.sql`) | ready (`run_tfidf_comparison.py`) |
+| TF-IDF stage in a PL/Python UDF with scikit-learn (`udf_plpython_tfidf.sql`) | ready (`run_tfidf_comparison.py`) |
 
-## Standard SQL CTE
+## Comparison with the baselines (clustering stage)
 
-The Standard SQL CTE (`prep_cte_standard.sql`, `run_cte_standard.sql`; Appendix of the
-paper) computes the same clusters in standard SQL only. It is far slower than the
-drivers (in the preliminary runs, 25–75 s at 1,000 synthetic tweets and about 5 minutes
-or more at 200 synthetic news documents), so it runs separately on smaller data
-(`comparison_cte.conf`), with the HadathSQL driver at the same points, as the
-comparison and the correctness reference.
+Three methods, all inside PostgreSQL, all reading the same weights table `sp_tfidf`
+and processing the documents in the order `(ts, doc_id)`:
 
-- Datasets (`ABLATION.md`, *Datasets*) and thresholds as in the ablation.
-- Documents: Synthetic-Tweets 100, 200, 400, 800, 1,600, 3,200, 6,400; Synthetic-News
-  25, 50, 100, 200, 400, 800. The CTE's time and temporary files grow quadratically
-  (it stores every intermediate state), so it cannot run at the ablation's sizes.
-- CTE time: the wall-clock time of one `psql` session that runs its input preparation
-  (`prep_cte_standard.sql`: numbering of the documents in timestamp order with its
-  primary key, one row per (document, term) with its index, `ANALYZE`) and then the
-  CTE (`run_cte_standard.sql`), whose assignments are written into `cte_rows_out`. Not
-  included: building the weights table `sp_tfidf`, which is shared with the driver.
-- Time limit: one hour, enforced with `statement_timeout`, so it applies to each SQL
-  statement (in practice, the CTE query).
-- Same repetitions (median of up to 3 runs; one run when a run takes 60 s or more)
-  and dropout rule as the ablation; the time limit is longer than its 30 minutes.
+- `driver`: the HadathSQL driver (`hsql_single_pass_clustering_tfidf`).
+- `cte-standard`: the Standard SQL CTE (`prep_cte_standard.sql`, `run_cte_standard.sql`;
+  Appendix of the paper). It keeps mean centroids instead of summed ones (it rewrites
+  its whole state at every document anyway); the cosine similarities, and so the
+  clusters, are the same.
+- `plpython`: the PL/Python UDF (`hsql_spc_plpython`, `PLPYTHON_UDF.md`), which keeps
+  the clustering state in Python dictionaries in the server process.
 
-Results: `results_comparison_cte_synthetic_tweets.csv`,
-`results_comparison_cte_synthetic_news.csv`. A partial
-run on the laptop (2026-10-20, stopped when the laptop shut down) is kept as
-`results_cte_laptop_partial_*.csv`; it is preliminary and is to be redone on the server.
+The CTE is far slower than the other two (in a partial laptop run of 2026-10-20, 808 s
+at 3,200 tweets and 638 s at 400 news documents, about four times as long with every
+doubling; on the server, more than 30 minutes at 200 news documents and threshold 1),
+so the comparison runs in two sweeps:
 
-### TF-IDF stage in standard SQL (`tfidf_standard.sql`, `run_tfidf_standard.py`)
+| | `comparison_small.conf` | `comparison_large.conf` |
+|---|---|---|
+| methods | driver, cte-standard, plpython | driver, plpython |
+| Synthetic-Tweets | 100, 200, …, 6,400 (7 sizes) | 100, 200, …, 1,638,400 (15 sizes) |
+| Synthetic-News | 25, 50, …, 800 (6 sizes) | 25, 50, …, 409,600 (15 sizes) |
+| thresholds | 0.2, 0.4, 0.6, 0.8 | 0.2, 0.4, 0.6, 0.8 |
+| results | `results_comparison_small_*.csv` | `results_comparison_large_*.csv` |
 
-The CTE above starts from HadathSQL's weights table, whose terms come from
-`to_tsvector`, which is not standard SQL. `tfidf_standard.sql` computes the same
-weights with standard SQL only (paper, Appendix "TF-IDF Stage in Standard SQL"):
-lowercasing with `LOWER`, splitting at every character that is not an ASCII letter
-or digit (a recursive CTE generates the character positions, a running count of
-separators numbers the words, `SUBSTRING` cuts them out), stop words removed with
-`NOT EXISTS` against `std_stopwords` (PostgreSQL's `english.stop`), and no stemming.
-On the synthetic datasets this gives the same terms as `to_tsvector`, so the weights
-are identical; `run_tfidf_standard.py` checks this at every size (`mismatches`,
-`max_abs_diff`).
+- Datasets (`ABLATION.md`, *Datasets*) as in the ablation. Sizes double from one to the
+  next, in one sequence per dataset shared by both sweeps and the ablation (tweets from
+  100, news from 25), so that the points of all three coincide.
+- Thresholds 0 and 1 are left out: 0 puts every document into a single cluster, and 1
+  gives the same clusters as 0.8 (one cluster per document) on both datasets, as the
+  earlier ablation run showed at every size; on Synthetic-News, 0.6 does too.
+- Time: the wall-clock time of one `psql` session that runs the method. For the CTE it
+  includes its input preparation (`prep_cte_standard.sql`: numbering of the documents in
+  timestamp order with its primary key, one row per (document, term) with its index,
+  `ANALYZE`); its assignments are written into `cte_rows_out`. For the PL/Python UDF it
+  includes reading its input and writing the three output tables. Not included: building
+  the weights table `sp_tfidf`, which is shared by all methods.
+- Time limit: no run is stopped (`TIMEOUT=0`). A method whose run takes one hour or more
+  (`TIME_LIMIT=3600`), or fails (e.g. out of memory), is not run at the larger sizes of
+  the same dataset and threshold; the run that crossed the hour is recorded with its
+  full time. With quadratic growth, that last run can take up to about four hours.
+- Memory: during each run, `run_point.sh` samples every 0.1 s the private memory
+  (`RssAnon` in `/proc/<pid>/status`) of the server process of the method's session,
+  found by its `application_name`; the peak over all runs of the point is recorded
+  (`driver_mb`, `cte-standard_mb`, `plpython_mb`). `RssAnon` excludes shared memory
+  (`shared_buffers`) and mapped files, so it is the memory of the process itself: for the
+  PL/Python UDF, the Python heap holding the centroids, the term dictionary, and the
+  assignments; for the driver and the CTE, PostgreSQL's per-process memory (bounded by
+  `work_mem` per operation; the CTE spills its working table to temporary files). Linux
+  only (NA on macOS). Very short runs (under 0.1 s) may be missed.
+- Correctness: every method that completes is checked against the driver (or, when the
+  driver has stopped at a smaller size, against the PL/Python UDF): `mismatches` counts
+  the documents assigned to another cluster; NA when only one method completed.
+- Same repetitions as the ablation: median of up to 3 runs; one run when a run takes
+  60 s or more.
 
-- Both methods create a regular (logged) table, since standard SQL has no UNLOGGED
-  tables; PostgreSQL's default configuration (up to 2 parallel workers).
-- Sizes: Synthetic-Tweets 125 to 1,024,000, Synthetic-News 125 to 256,000 (doubling); median of up to 3 runs (one run when a run
-  takes 60 s or more); 15-minute limit per run (`--timeout 900`).
-- Run: `python3 run_tfidf_standard.py --timeout 900` (or, without a Python
-  environment, `uv run --no-project --with psycopg2-binary python run_tfidf_standard.py --timeout 900`).
+The partial laptop run of the CTE (2026-10-20) was removed with its results; it is in
+the repository's history (last in commit f18dd00).
 
-Results: `results_tfidf_standard_synthetic_*.csv` (server, to be run). A laptop run
-(2026-11-23) is kept as `results_tfidf_standard_laptop_synthetic_*.csv`; it is
-preliminary and is to be redone on the server.
+### TF-IDF stage (`run_tfidf_comparison.py`)
 
-## Python scripts: correctness checks only
+The clustering methods above all start from HadathSQL's weights table, built by
+`hsql_create_tf_idf_tbl`. The TF-IDF stage is compared with two baselines that build
+the same table inside the database, from the same documents table `sp_docs`:
 
-The Python scripts in this folder are kept to check the correctness of the results,
-not for performance comparison: their times are not part of the evaluation.
+- `hadath`: `hsql_create_tf_idf_tbl`, whose terms come from `to_tsvector('english', ...)`.
+- `standard`: `tfidf_standard.sql`, the same weights with standard SQL only (paper,
+  Appendix "TF-IDF Stage in Standard SQL"): lowercasing with `LOWER`, splitting at every
+  character that is not an ASCII letter or digit (a recursive CTE generates the
+  character positions, a running count of separators numbers the words, `SUBSTRING`
+  cuts them out), stop words removed with `NOT EXISTS` against `std_stopwords`
+  (PostgreSQL's `english.stop`), and no stemming.
+- `plpython`: `hsql_tfidf_plpython` (`udf_plpython_tfidf.sql`, `PLPYTHON_UDF.md`), one
+  PL/Python UDF that reads the texts through a cursor, tokenizes them as `to_tsvector`
+  does (PostgreSQL's English stop words, the Snowball English stemmer of PyStemmer),
+  counts the terms with scikit-learn's `CountVectorizer`, computes HadathSQL's weights
+  from the counts with NumPy, and writes the table. All its state is in the server
+  process.
 
-- `external_pipeline_clustering.py`, run by `run_comparison_python.py`: clusters the
-  documents of HadathSQL's weights table with the driver's rules in Python and checks
-  that every document is assigned to the same cluster as by the driver (`mismatches`).
-- `tfidf_python.py`, run by `run_tfidf_comparison.py`: computes TF-IDF with
-  scikit-learn and checks that it yields the same (doc_id, term) pairs as HadathSQL.
-- `tokenizer_python.py`, checked by `check_tokenizer.py`: preprocesses text as
-  `to_tsvector('english', ...)` does, so that the checks above start from the same terms.
+On the synthetic datasets all three give the same terms, so the tables are identical;
+the runner checks each baseline against HadathSQL at every size (`<method>_mismatches`,
+`<method>_max_abs_diff`). Tested on the server on 2026-12-21 at 12,800 tweets and
+1,600 news documents: the PL/Python table equals HadathSQL's (0 mismatches, largest
+difference 2.2e-16).
+
+- All three create a regular (logged) table, since standard SQL has no UNLOGGED
+  tables; PostgreSQL's default configuration (up to 2 parallel workers for the SQL
+  methods; the PL/Python UDF runs in one process), except `random_page_cost = 1.1` for
+  the database (SSD; set by `setup_db.sh`).
+- Memory: the peak private memory (RssAnon) of each method's backend process, sampled
+  every 0.1 s (`<method>_mb`); parallel workers are not included.
+- Sizes: Synthetic-Tweets 100 to 1,638,400, Synthetic-News 25 to 409,600 (doubling; the
+  sequence of the clustering evaluation, so that both report the same sizes); median
+  of up to 3 runs (one run when a run takes 60 s or more); a run is stopped after
+  `--timeout` seconds (default 3600), and a method that reaches it is not run at larger
+  sizes. The PL/Python UDF can be stopped only when it calls back into the database,
+  so it may overrun the limit by the length of its weights step.
+- Run: `python3 run_tfidf_comparison.py` (or, without a Python environment,
+  `uv run --no-project --with psycopg2-binary python run_tfidf_comparison.py`).
+
+Results: `results_tfidf_comparison_synthetic_*.csv` (server, to be run). Earlier runs
+against an external Python pipeline with scikit-learn, and a preliminary laptop run of
+the standard-SQL query (2026-11-23), were removed; they are in the repository's history.
 
 ## How to run (remote server)
 
 1. Set up the server and the database as in `ABLATION.md` (*How to run*, steps 1–3).
-2. After the ablation has finished (never at the same time as another sweep),
-   `nohup bash sweep.sh comparison_cte.conf > sweep_comparison_cte.log 2>&1 &`.
+   The PL/Python UDF needs the `plpython3u` extension and a superuser to create it. The
+   server's PostgreSQL is built `--with-python` against the uv-managed CPython 3.12.16
+   (`ABLATION.md`, *The server*); on another machine, check with
+   `ls $(pg_config --pkglibdir)/plpython3.so`, and otherwise rebuild with `--with-python`.
+   `setup_db.sh` installs it when it can, and `sweep.sh` refuses to start a config with
+   `plpython` if it is missing. Before the sweep, run it once by hand and compare it with
+   the driver: `bash run_point.sh synthetic_news 200 0.4 driver,plpython 0`.
+2. After the ablation has finished (never at the same time as another sweep), one
+   after the other:
+   `nohup bash sweep.sh comparison_small.conf > sweep_comparison_small.log 2>&1 &`, then
+   `nohup bash sweep.sh comparison_large.conf > sweep_comparison_large.log 2>&1 &`.
 3. Resuming, starting over when the code changed (`.version` files), and the server
    check work as for the ablation.
-4. Copy back `results_comparison_cte_*.csv` with their `.version` files and the log, and run
+4. Copy back `results_comparison_*.csv` with their `.version` files and the logs, and run
    `python3 render_results.py` to update the results tables here.
 
 The preliminary light run on the laptop also timed the Standard SQL CTE at 200 to
@@ -99,96 +150,5 @@ run hit the time limit; "–": not run (the method had already hit the limit at 
 smaller size). Times are seconds of clustering.
 
 <!-- RESULTS:BEGIN -->
-### Preliminary: Standard SQL CTE, partial laptop run
-
-Run on the laptop, 2026-10-20; stopped when the laptop shut down. To be redone on the remote server.
-
-#### Tweets (synthetic)
-
-**Threshold 0**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 100 | 1 | 0.24 | 0.58 | 0.25 | 0 |
-| 200 | 1 | 0.26 | 4.09 | 0.31 | 0 |
-| 400 | 1 | 0.25 | 7.95 | 0.43 | 0 |
-| 800 | 1 | 0.41 | 21.09 | 0.91 | 0 |
-| 1600 | 1 | 0.49 | 52.83 | 1.44 | 0 |
-| 3200 | 1 | 0.80 | 141.59 | 3.60 | 0 |
-
-**Threshold 0.2**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 100 | 50 | 0.18 | 0.58 | 0.23 | 0 |
-| 200 | 61 | 0.20 | 4.32 | 0.29 | 0 |
-| 400 | 66 | 0.24 | 7.13 | 0.39 | 0 |
-| 800 | 67 | 0.32 | 23.99 | 0.60 | 0 |
-| 1600 | 66 | 0.47 | 84.74 | 1.08 | 0 |
-| 3200 | 67 | 0.86 | 316.87 | 2.18 | 0 |
-
-**Threshold 0.4**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 100 | 88 | 0.20 | 0.64 | 0.22 | 0 |
-| 200 | 154 | 0.20 | 5.37 | 0.27 | 0 |
-| 400 | 232 | 0.24 | 9.70 | 0.38 | 0 |
-| 800 | 296 | 0.32 | 34.65 | 0.64 | 0 |
-| 1600 | 338 | 0.49 | 123.85 | 1.11 | 0 |
-| 3200 | 361 | 1.22 | 432.02 | 2.43 | 0 |
-
-**Threshold 0.6**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 100 | 100 | 0.20 | 0.67 | 0.23 | 0 |
-| 200 | 200 | 0.21 | 5.94 | 0.27 | 0 |
-| 400 | 397 | 0.25 | 11.46 | 0.39 | 0 |
-| 800 | 799 | 0.33 | 48.59 | 0.54 | 0 |
-| 1600 | 1574 | 0.50 | 184.02 | 1.15 | 0 |
-| 3200 | 3110 | 0.92 | 708.57 | 2.21 | 0 |
-
-**Threshold 0.8**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 100 | 100 | 0.19 | 0.66 | 0.23 | 0 |
-| 200 | 200 | 0.20 | 5.73 | 0.28 | 0 |
-| 400 | 400 | 0.24 | 11.57 | 0.36 | 0 |
-| 800 | 800 | 0.31 | 45.46 | 0.55 | 0 |
-| 1600 | 1600 | 0.50 | 180.76 | 1.00 | 0 |
-| 3200 | 3200 | 0.91 | 808.05 | 2.16 | 0 |
-
-**Threshold 1**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 100 | 100 | 0.24 | 0.82 | 0.29 | 0 |
-| 200 | 200 | 0.26 | 6.41 | 0.28 | 0 |
-| 400 | 400 | 0.24 | 13.66 | 0.50 | 0 |
-| 800 | 800 | 0.37 | 50.71 | 0.60 | 0 |
-| 1600 | 1600 | 1.35 | 183.39 | 1.09 | 0 |
-| 3200 | 3200 | 0.79 | SLEPT | 2.06 | 0 |
-
-#### News (synthetic)
-
-**Threshold 0**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 25 | 1 | 0.32 | 6.20 | 0.43 | 0 |
-| 50 | 1 | 0.46 | 23.46 | 0.72 | 0 |
-| 100 | 1 | 0.77 | 82.05 | 1.28 | 0 |
-| 200 | 1 | 1.54 | 279.36 | 2.30 | 0 |
-| 400 | 1 | 2.83 | 637.93 | 4.63 | 0 |
-
-**Threshold 0.2**
-
-| docs | clusters | TF-IDF | Standard SQL CTE | HadathSQL (reference) | mismatches |
-|---:|---:|---:|---:|---:|---:|
-| 25 | 21 | 0.31 | 6.41 | 0.34 | 0 |
-| 50 | 32 | 0.48 | 25.17 | 0.63 | 0 |
-| 100 | 45 | 0.78 | 98.50 | 1.40 | 0 |
-
+_No results yet._
 <!-- RESULTS:END -->

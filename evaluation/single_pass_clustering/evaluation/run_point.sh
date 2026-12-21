@@ -13,16 +13,24 @@
 #     noprep = HadathSQL driver without prepared statements
 #     noopt  = HadathSQL driver without all three (reads the unindexed copy)
 #     cte-standard = Standard SQL CTE (input preparation included in its time)
+#     plpython = single-pass clustering in one PL/Python UDF, hsql_spc_plpython
+#                (udf_plpython_clustering.sql; evaluation only, see PLPYTHON_UDF.md)
 # Prints one CSV line (the columns d1_s, sum_s, sumidx_s, sumidxp_s, d2_s, and cte-array_s
 # belong to the drivers and the Array CTE of the preliminary runs, which were removed from the repository; they are
 # kept, always NA, so that the results files keep one format):
-#   setting,n,threshold,clusters,tfidf_s,d1_s,sum_s,sumidx_s,sumidxp_s,d2_s,driver_s,noidx_s,mean_s,noprep_s,noopt_s,cte-array_s,cte-standard_s,mismatches,load_start,load_end
+#   setting,n,threshold,clusters,tfidf_s,d1_s,sum_s,sumidx_s,sumidxp_s,d2_s,driver_s,noidx_s,mean_s,noprep_s,noopt_s,cte-array_s,cte-standard_s,plpython_s,driver_mb,cte-standard_mb,plpython_mb,mismatches,load_start,load_end
+# <method>_mb: peak private memory (RssAnon) of the server process that ran the
+# method, in MB, sampled every 0.1 s over all its runs (Linux only; NA elsewhere). For
+# plpython it includes the Python heap (centroids, term dictionary, assignments).
+# mismatches: documents assigned to another cluster than by the reference (below), over
+# all methods compared with it; NA if fewer than two methods completed.
 # Each method is run REPS times (default 3) while its runs take less than REP_MAX
 # seconds (default 60), and the median time is reported; slower runs are measured once.
-# A method not run prints NA; one that exceeds the timeout prints TIMEOUT; one during
-# which the machine slept prints SLEPT (its wall-clock time would include the sleep).
+# A method not run prints NA; one that exceeds the timeout prints TIMEOUT (timeout 0: no
+# timeout, every run completes); one that fails prints ERROR (e.g. out of memory); one
+# during which the machine slept prints SLEPT (its wall-clock time would include the sleep).
 # Connection: PGHOST, PGPORT, PGUSER, PGDATABASE (defaults: localhost 54329 test hadath).
-SETTING=$1; N=$2; TH=$3; METHODS=$4; TIMEOUT=${5:-300}
+SETTING=$1; N=$2; TH=$3; METHODS=$4; TIMEOUT=${5:-300}   # TIMEOUT 0: no limit
 cd "$(dirname "$0")"
 export PGHOST=${PGHOST:-localhost} PGPORT=${PGPORT:-54329} PGUSER=${PGUSER:-test} PGDATABASE=${PGDATABASE:-hadath}
 # Client: $PSQL if set, else Postgres.app's psql on macOS, else psql on the PATH.
@@ -37,7 +45,8 @@ has() { [[ ",$METHODS," == *",$1,"* ]]; }
 # that interference from other jobs on a shared machine can be seen afterwards.
 loadavg() { if [ -r /proc/loadavg ]; then cut -d' ' -f1 /proc/loadavg; else sysctl -n vm.loadavg | awk '{print $2}'; fi; }
 load_start=$(loadavg)
-ERR=$(mktemp)
+TMPD=$(mktemp -d); ERR=$TMPD/err
+trap 'rm -rf "$TMPD"' EXIT
 # slept_between <t0> <t1>: true if macOS logged a sleep between the two epoch times
 # (`pmset -g log`; on other systems this check is skipped).
 slept_between() {
@@ -52,21 +61,53 @@ for line in sys.stdin:
     if t0 - 1 <= ts <= t1 + 1: sys.exit(0)
 sys.exit(1)' "$1" "$2"
 }
+# mem_sampler <application_name> <file>: finds the server process of the session with
+# that application_name and, every 0.1 s, writes the peak of its private memory
+# (RssAnon of /proc/<pid>/status, in kB) to <file>. Runs until killed. Linux only.
+mem_sampler() {
+  local app=$1 out=$2 pid="" k v rest peak=0
+  while :; do
+    [ -z "$pid" ] && pid=$(psql -At -c "SELECT pid FROM pg_stat_activity WHERE application_name = '$app' LIMIT 1" 2>/dev/null)
+    if [ -n "$pid" ] && [ -r "/proc/$pid/status" ]; then
+      while read -r k v rest; do
+        if [ "$k" = RssAnon: ]; then
+          if (( v > peak )); then peak=$v; echo "$peak" > "$out"; fi
+          break
+        fi
+      done < "/proc/$pid/status"
+    fi
+    sleep 0.1
+  done
+}
+
 # timed <psql args...>: runs psql under the statement timeout; prints seconds, TIMEOUT,
-# SLEPT, or ERROR
+# SLEPT, or ERROR. If MEMF is set (and /proc exists), the peak private memory of the
+# session's server process is sampled and the maximum over runs is kept in $MEMF (kB).
 timed() {
-  local t0 t1
+  local t0 t1 res app="hsql_eval_$$_$RANDOM" spid=""
+  if [ -n "$MEMF" ] && [ -d /proc ]; then
+    rm -f "$MEMF.run"; mem_sampler "$app" "$MEMF.run" & spid=$!
+  fi
   t0=$(now)
-  if PGOPTIONS="-c statement_timeout=${TIMEOUT}s -c client_min_messages=warning" psql "$@" >/dev/null 2>"$ERR"; then
+  if PGAPPNAME=$app PGOPTIONS="-c statement_timeout=${TIMEOUT}s -c client_min_messages=warning" psql "$@" >/dev/null 2>"$ERR"; then
     t1=$(now)
-    if slept_between "$t0" "$t1"; then echo SLEPT; else echo "$t1 - $t0" | bc; fi
+    if slept_between "$t0" "$t1"; then res=SLEPT; else res=$(echo "$t1 - $t0" | bc); fi
   elif grep -q "statement timeout" "$ERR"; then
     t1=$(now)
-    if slept_between "$t0" "$t1"; then echo SLEPT; else echo TIMEOUT; fi
+    if slept_between "$t0" "$t1"; then res=SLEPT; else res=TIMEOUT; fi
   else
-    cat "$ERR" >&2; echo ERROR
+    cat "$ERR" >&2; res=ERROR
   fi
+  if [ -n "$spid" ]; then
+    kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
+    local cur prev
+    cur=$(cat "$MEMF.run" 2>/dev/null); prev=$(cat "$MEMF" 2>/dev/null)
+    [ -n "$cur" ] && { [ -z "$prev" ] || (( cur > prev )); } && echo "$cur" > "$MEMF"
+  fi
+  echo "$res"
 }
+# mem_mb <file>: the peak kept in <file>, in MB (NA if none was sampled)
+mem_mb() { if [ -s "$1" ]; then awk '{printf "%.1f", $1 / 1024}' "$1"; else echo NA; fi; }
 
 REPS=${REPS:-3}; REP_MAX=${REP_MAX:-60}
 # measure <psql args...>: median of up to REPS timed runs (stops repeating once a run
@@ -93,38 +134,42 @@ psql -v n="$N" -v topics=50 -v seed=0.42 $GEN -f gen_synthetic_data.sql >/dev/nu
 psql -c "VACUUM ANALYZE sp_docs" >/dev/null
 
 # TF-IDF, built once and indexed on doc_id (timed separately, not part of any method).
-tfidf=$(timed -c "SELECT hsql_create_tf_idf_tbl('sp_docs','doc_id','txt','sp_tfidf',TRUE)" \
+tfidf=$(MEMF= timed -c "SELECT hsql_create_tf_idf_tbl('sp_docs','doc_id','txt','sp_tfidf',TRUE)" \
               -c "CREATE INDEX ON sp_tfidf (doc_id)" -c "ANALYZE sp_tfidf")
 # Unindexed copy for the variants without indexes (not timed).
 psql -c "DROP TABLE IF EXISTS sp_tfidf_noidx" -c "CREATE TABLE sp_tfidf_noidx AS SELECT * FROM sp_tfidf" \
      -c "ANALYZE sp_tfidf_noidx" >/dev/null
 
-d1=NA; sum=NA; sumidx=NA; sumidxp=NA; d2=NA; driver=NA; noidx=NA; mean=NA; noprep=NA; noopt=NA; cte_array=NA; cte_standard=NA
-has driver && driver=$(measure -c "SELECT hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
+d1=NA; sum=NA; sumidx=NA; sumidxp=NA; d2=NA; driver=NA; noidx=NA; mean=NA; noprep=NA; noopt=NA; cte_array=NA; cte_standard=NA; plpython=NA
+# The memory of the compared methods is sampled; that of the ablation variants is not.
+has driver && driver=$(MEMF=$TMPD/driver measure -c "SELECT hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
 has noidx && noidx=$(measure -c "SELECT hsql_spc_hadathsql_noidx('sp_docs','doc_id','ts','sp_tfidf_noidx','dnoidx',$TH,TRUE)")
 has mean && mean=$(measure -c "SELECT hsql_spc_hadathsql_mean('sp_docs','doc_id','ts','sp_tfidf','dmean',$TH,TRUE)")
 has noprep && noprep=$(measure -c "SELECT hsql_spc_hadathsql_noprep('sp_docs','doc_id','ts','sp_tfidf','dnoprep',$TH,TRUE)")
 has noopt && noopt=$(measure -c "SELECT hsql_spc_hadathsql_noopt('sp_docs','doc_id','ts','sp_tfidf_noidx','dnoopt',$TH,TRUE)")
-has cte-standard && cte_standard=$(measure -v th="$TH" -f prep_cte_standard.sql -f run_cte_standard.sql)
+has cte-standard && cte_standard=$(MEMF=$TMPD/cte measure -v th="$TH" -f prep_cte_standard.sql -f run_cte_standard.sql)
+has plpython && plpython=$(MEMF=$TMPD/plpython measure -c "SELECT hsql_spc_plpython('sp_docs','doc_id','ts','sp_tfidf','dplpy',$TH,TRUE)")
+driver_mb=$(mem_mb "$TMPD/driver"); cte_mb=$(mem_mb "$TMPD/cte"); plpython_mb=$(mem_mb "$TMPD/plpython")
 
 # Equivalence with a reference for every method that completed: the HadathSQL driver if it ran,
 # otherwise the first of its ablation variants (without prepared statements, with mean
-# centroids, without indexes, without all three) that ran.
+# centroids, without indexes, without all three) that ran, otherwise the PL/Python UDF.
 num='^[0-9.]+$'
-clusters=NA; mism=0; ref=""
-if [[ "$driver" =~ $num ]]; then ref=drv; elif [[ "$noprep" =~ $num ]]; then ref=dnoprep; elif [[ "$mean" =~ $num ]]; then ref=dmean; elif [[ "$noidx" =~ $num ]]; then ref=dnoidx; elif [[ "$noopt" =~ $num ]]; then ref=dnoopt; fi
+clusters=NA; mism=0; compared=0; ref=""
+if [[ "$driver" =~ $num ]]; then ref=drv; elif [[ "$noprep" =~ $num ]]; then ref=dnoprep; elif [[ "$mean" =~ $num ]]; then ref=dmean; elif [[ "$noidx" =~ $num ]]; then ref=dnoidx; elif [[ "$noopt" =~ $num ]]; then ref=dnoopt; elif [[ "$plpython" =~ $num ]]; then ref=dplpy; fi
 # Assignments table of a driver's output prefix.
 asg() { echo "${1}_assignments"; }
 if [ -n "$ref" ]; then
   clusters=$(psql -At -c "SELECT COUNT(DISTINCT cid) FROM $(asg $ref)")
   chk() { psql -At -c "SELECT COUNT(*) FROM $(asg $ref) r FULL JOIN $1 x ON x.$2 = r.doc_id WHERE x.cid IS DISTINCT FROM r.cid"; }
-  [[ "$ref" != dnoidx && "$noidx" =~ $num ]] && mism=$((mism + $(chk $(asg dnoidx) doc_id)))
-  [[ "$ref" != dmean && "$mean" =~ $num ]] && mism=$((mism + $(chk $(asg dmean) doc_id)))
-  [[ "$ref" != dnoprep && "$noprep" =~ $num ]] && mism=$((mism + $(chk $(asg dnoprep) doc_id)))
-  [[ "$ref" != dnoopt && "$noopt" =~ $num ]] && mism=$((mism + $(chk $(asg dnoopt) doc_id)))
-  [[ "$cte_standard" =~ $num ]] && mism=$((mism + $(chk cte_rows_out did)))
-else
-  mism=NA
+  # cmp <table> <doc id column>: adds its mismatches with the reference
+  compare_ref() { local m; m=$(chk "$1" "$2"); mism=$((mism + m)); compared=$((compared + 1)); }
+  [[ "$ref" != dnoidx && "$noidx" =~ $num ]] && compare_ref $(asg dnoidx) doc_id
+  [[ "$ref" != dmean && "$mean" =~ $num ]] && compare_ref $(asg dmean) doc_id
+  [[ "$ref" != dnoprep && "$noprep" =~ $num ]] && compare_ref $(asg dnoprep) doc_id
+  [[ "$ref" != dnoopt && "$noopt" =~ $num ]] && compare_ref $(asg dnoopt) doc_id
+  [[ "$cte_standard" =~ $num ]] && compare_ref cte_rows_out did
+  [[ "$ref" != dplpy && "$plpython" =~ $num ]] && compare_ref $(asg dplpy) doc_id
 fi
-rm -f "$ERR"
-echo "$SETTING,$N,$TH,$clusters,$tfidf,$d1,$sum,$sumidx,$sumidxp,$d2,$driver,$noidx,$mean,$noprep,$noopt,$cte_array,$cte_standard,$mism,$load_start,$(loadavg)"
+[ "$compared" -eq 0 ] && mism=NA
+echo "$SETTING,$N,$TH,$clusters,$tfidf,$d1,$sum,$sumidx,$sumidxp,$d2,$driver,$noidx,$mean,$noprep,$noopt,$cte_array,$cte_standard,$plpython,$driver_mb,$cte_mb,$plpython_mb,$mism,$load_start,$(loadavg)"

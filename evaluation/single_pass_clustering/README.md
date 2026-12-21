@@ -23,9 +23,10 @@ and Synthetic-News, in two separate evaluations:
 - `evaluation/ABLATION.md`: the ablation of the HadathSQL driver UDF, against variants
   that each lack one optimization (indexes, summed centroids, prepared statements);
   also the datasets, how to run on a server, and the preliminary laptop runs.
-- `evaluation/STANDARD_SQL_COMPARISON.md`: HadathSQL against the same computation in
-  standard SQL: the recursive CTE (run on smaller data) and the TF-IDF stage in
-  standard SQL; the Python scripts in the folder only check the correctness of results.
+- `evaluation/STANDARD_SQL_COMPARISON.md`: HadathSQL against baselines that compute the
+  same results inside the database: for clustering, the recursive CTE in standard SQL
+  (run on smaller data) and a PL/Python UDF; for the TF-IDF stage, the same query in
+  standard SQL and a PL/Python UDF with scikit-learn.
 
 The drivers and the Array CTE (non-standard) of the preliminary runs were removed
 (see `ABLATION.md`). All methods compute exactly the same clusters.
@@ -37,8 +38,10 @@ The drivers and the Array CTE (non-standard) of the preliminary runs were remove
   `single_pass_clustering/sp_clustering.sql`.
 - `prep_cte_standard.sql`, `run_cte_standard.sql`: the Standard SQL CTE and its input
   preparation.
-- `ablation.conf`, `comparison_cte.conf`: settings of the ablation and of the CTE
-  comparison.
+- `ablation.conf`, `comparison_small.conf`, `comparison_large.conf`: settings of the
+  ablation and of the comparison with the baselines (CTE, PL/Python UDF).
+- `udf_plpython_clustering.sql`, `udf_plpython_tfidf.sql`: the PL/Python UDF baselines
+  of clustering and of the TF-IDF stage (`PLPYTHON_UDF.md`).
 - `setup_db.sh`: installs everything into an empty database (e.g. on the remote server)
   and records the machine configuration in `machine.txt`.
 - `run_point.sh`, `sweep.sh`, `render_results.py`: one point, a sweep (from a config), and the

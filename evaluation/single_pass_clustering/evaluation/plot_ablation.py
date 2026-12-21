@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "..", "..", "..", "..", "Writeup", "HadathSQL - Long Version", "Figures")
+OUT = os.path.join(HERE, "..", "..", "..", "..", "..", "Writeup", "HadathSQL-Long", "Figures")
 os.environ["PATH"] = "/Library/TeX/texbin:" + os.environ.get("PATH", "")
 LIMIT = 1800  # time limit per run, in seconds
 
