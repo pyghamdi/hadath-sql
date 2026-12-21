@@ -1,0 +1,9 @@
+setting,n,threshold,clusters,centroid_entries,driver_s,no_analyze_s,slowdown,mismatches,q2_plan_driver,q2_plan_no_analyze,q2_ms_driver,q2_ms_no_analyze,autoanalyzed
+synthetic_tweets,6400,0.2,70,23869,9.627,10.681,1.10,0,index,index,0.362,0.400,no
+synthetic_tweets,6400,0.8,6400,64090,13.440,8.271,.61,0,index,index,1.430,1.670,no
+synthetic_news,800,0.2,50,157233,16.923,14.913,.88,0,index,index,6.493,6.504,no
+synthetic_news,800,0.8,800,260715,14.140,12.626,.89,0,index,index,10.898,12.044,no
+synthetic_tweets,51200,0.2,70,102741,550.047,564.503,1.02,0,index,index,1.065,3.837,no
+synthetic_tweets,51200,0.8,51200,512612,337.324,320.327,.94,0,index,index,13.336,13.421,no
+synthetic_news,6400,0.2,50,730099,274.310,1331.163,4.85,0,index,seqscan,19.102,267.885,no
+synthetic_news,6400,0.8,6400,2084205,224.110,2132.954,9.51,0,index,seqscan,47.427,756.630,no

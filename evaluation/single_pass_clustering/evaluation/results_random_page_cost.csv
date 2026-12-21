@@ -1,0 +1,9 @@
+setting,n,threshold,clusters,centroid_entries,rpc11_s,rpc_default_s,slowdown,mismatches,q2_plan_rpc11,q2_plan_rpc4,q2_ms_rpc11,q2_ms_rpc4
+synthetic_tweets,6400,0.2,70,23869,9.642,11.845,1.22,0,index,index,0.383,0.439
+synthetic_tweets,6400,0.8,6400,64090,12.056,16.463,1.36,0,index,index,1.373,4.897
+synthetic_news,800,0.2,50,157233,16.955,24.686,1.45,0,index,index,5.709,5.779
+synthetic_news,800,0.8,800,260715,14.154,26.846,1.89,0,index,index,10.869,10.897
+synthetic_tweets,51200,0.2,70,102741,549.150,405.585,.73,0,index,index,0.757,0.892
+synthetic_tweets,51200,0.8,51200,512612,338.462,1033.915,3.05,0,index,index,13.304,38.668
+synthetic_news,6400,0.2,50,730099,273.551,1342.628,4.90,0,index,seqscan,12.295,259.840
+synthetic_news,6400,0.8,6400,2084205,223.447,2109.103,9.43,0,index,seqscan,46.818,686.033
