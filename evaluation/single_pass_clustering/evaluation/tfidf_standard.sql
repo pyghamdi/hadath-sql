@@ -9,11 +9,11 @@
 --   1. lowercase the text (LOWER);
 --   2. split it into words at every character that is not an ASCII letter or digit;
 --   3. remove the stop words listed in std_stopwords(word) (PostgreSQL's English
---      stop-word list, loaded by run_tfidf_standard.py);
+--      stop-word list, loaded by run_tfidf_comparison.py);
 --   4. no stemming: the Snowball stemmer has no practical formulation in SQL.
 -- On the synthetic datasets (gen_synthetic_data.sql) this yields the same terms and
 -- counts as to_tsvector, since no generated word is a stop word or changed by the
--- stemmer; run_tfidf_standard.py checks that both weights tables are equal.
+-- stemmer; run_tfidf_comparison.py checks that both weights tables are equal.
 --
 -- Splitting without string functions that return sets: a recursive CTE generates
 -- the positions 1 .. (longest text); joining it with the documents gives one row
