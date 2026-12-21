@@ -29,7 +29,7 @@ def sub(s, old, new, count=1):
 def base(fn):
     src = open(SRC).read()
     tbls = cut(src, "CREATE OR REPLACE FUNCTION hsql_create_tbls_for_single_pass_clustering(", "$$ LANGUAGE plpgsql;")
-    drv = cut(src, "CREATE OR REPLACE FUNCTION hsql_single_pass_clustering_tfidf(", "SET random_page_cost = 1.1;")
+    drv = cut(src, "CREATE OR REPLACE FUNCTION hsql_single_pass_clustering_tfidf(", "$$ LANGUAGE plpgsql;")
     tbls = sub(tbls, "hsql_create_tbls_for_single_pass_clustering", fn + "_tbls")
     drv = sub(drv, "hsql_create_tbls_for_single_pass_clustering", fn + "_tbls")
     drv = sub(drv, "hsql_single_pass_clustering_tfidf(", fn + "(")
@@ -134,25 +134,25 @@ VARIANTS = [
      "HadathSQL driver without indexes: no index on the TF-IDF table's doc_id (the\n"
      "-- experiment passes an unindexed copy) and no term index on the centroid table, so\n"
      "-- every document scans both tables. The primary keys stay (the upsert needs the one\n"
-     "-- on (cid, term)), and so do the stored norms, statistics refresh, random_page_cost,\n"
-     "-- summed centroids, prepared and merged statements, and fill factor 80."),
+     "-- on (cid, term)), and so do the stored norms, statistics refresh,\n"
+     "-- summed centroids, and prepared and merged statements."),
     ("driver_variant_hadathsql_mean.sql", "hsql_spc_hadathsql_mean", mean,
      "HadathSQL driver without summed centroids: centroids stored as running means, so\n"
      "-- adding a document rewrites the whole centroid and recomputes its norm from it.\n"
      "-- Everything else as in the HadathSQL driver: indexes, statistics refresh,\n"
-     "-- random_page_cost, prepared and merged statements, fill factor 80."),
+     "-- and prepared and merged statements."),
     ("driver_variant_hadathsql_no_prepared.sql", "hsql_spc_hadathsql_noprep", no_prepared,
      "HadathSQL driver without prepared statements: the per-document statements are run\n"
      "-- with EXECUTE ... USING, so they are parsed and planned at every execution.\n"
      "-- Everything else as in the HadathSQL driver: summed centroids, indexes, stored\n"
-     "-- norms, statistics refresh, random_page_cost, merged statements, fill factor 80."),
+     "-- norms, statistics refresh, and merged statements."),
     ("driver_variant_hadathsql_no_optimizations.sql", "hsql_spc_hadathsql_noopt",
      lambda t, d: no_prepared(*mean(*no_index(t, d))),
      "HadathSQL driver without all three optimizations: no\n"
      "-- indexes (the experiment passes an unindexed copy of the TF-IDF table), running-mean\n"
      "-- centroids, and no prepared statements, i.e. the three removals of the other\n"
      "-- variants applied together. Everything else as in the HadathSQL driver: stored norms,\n"
-     "-- statistics refresh, random_page_cost, merged statements, fill factor 80."),
+     "-- statistics refresh, and merged statements."),
 ]
 
 for path, fn, change, desc in VARIANTS:

@@ -3,7 +3,7 @@
 -- indexes (the experiment passes an unindexed copy of the TF-IDF table), running-mean
 -- centroids, and no prepared statements, i.e. the three removals of the other
 -- variants applied together. Everything else as in the HadathSQL driver: stored norms,
--- statistics refresh, random_page_cost, merged statements, fill factor 80.
+-- statistics refresh, and merged statements.
 -- Installed as hsql_spc_hadathsql_noopt (tables via hsql_spc_hadathsql_noopt_tbls), with the signature of
 -- hsql_single_pass_clustering_tfidf. Comments are the HadathSQL driver's and may
 -- mention what this variant removes.
@@ -48,7 +48,7 @@ BEGIN
             term text NOT NULL,
             weight float NOT NULL,
             PRIMARY KEY (cid, term)
-        ) WITH (fillfactor = 80)',
+        )',
         centroid_tbl,
         clusters_tbl
     );
@@ -252,10 +252,12 @@ BEGIN
         EXECUTE add_document_query USING assigned_cluster_id, doc_id;
         doc_count := doc_count + 1;
 
-        -- The cluster and centroid tables grow from empty during the pass, faster
-        -- than autovacuum refreshes their statistics. With outdated statistics, the
-        -- planner can choose, and the prepared statements can keep, a plan that scans
-        -- the whole centroid table for every document instead of using the term index.
+        -- The cluster and centroid tables grow from empty during the pass, which runs
+        -- in one transaction, so autovacuum neither sees their rows nor learns of the
+        -- change until the pass ends. ANALYZE runs inside the transaction. Without it,
+        -- the planner keeps planning for empty tables and, once the centroid table is
+        -- large, chooses (and the prepared statements keep) a plan that scans the whole
+        -- centroid table for every document instead of using the term index.
         -- Refreshing the statistics each time the number of documents doubles costs
         -- only about log2(N) ANALYZE runs, and each one invalidates the cached plans,
         -- so the prepared statements are planned again with the current sizes.
@@ -269,10 +271,4 @@ BEGIN
     EXECUTE format('SELECT COUNT(*) FROM %I', clusters_tbl) INTO final_cluster_count;
     RAISE NOTICE 'Completed. Documents processed: %, clusters created: %', doc_count, final_cluster_count;
 END;
-$$ LANGUAGE plpgsql
--- The centroid table is written during the pass and stays in memory, so random page
--- reads are cheap. With the default random_page_cost (4.0, which models a spinning
--- disk), the planner prefers scanning the whole centroid table in best_cluster_query
--- over one term-index lookup per term of the document, which is several times slower
--- once the table is large. The setting applies only while this function runs.
-SET random_page_cost = 1.1;
+$$ LANGUAGE plpgsql;
