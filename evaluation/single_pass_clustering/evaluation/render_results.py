@@ -60,8 +60,7 @@ def section(prefix, methods, title, note):
 ABLATION = [("driver_s", "HadathSQL"), ("noidx_s", "without indexes"), ("mean_s", "without summed centroids"),
          ("noprep_s", "without prepared statements"),
             ("noopt_s", "without all three")]
-SMALL = [("driver_s", "HadathSQL (s)"), ("cte-standard_s", "Standard SQL CTE (s)"), ("plpython_s", "PL/Python UDF (s)"),
-         ("driver_mb", "HadathSQL (MB)"), ("cte-standard_mb", "CTE (MB)"), ("plpython_mb", "PL/Python (MB)")]
+SMALL = [("cte-standard_s", "Standard SQL CTE (s)"), ("cte-standard_mb", "CTE (MB)")]
 LARGE = [("driver_s", "HadathSQL (s)"), ("plpython_s", "PL/Python UDF (s)"),
          ("driver_mb", "HadathSQL (MB)"), ("plpython_mb", "PL/Python (MB)")]
 
@@ -79,8 +78,8 @@ def ablation_tables():
 def comparison_tables():
     mem = (" (s): clustering time; (MB): peak private memory (RssAnon) of the method's server process."
            " No run is stopped; a method whose run took one hour or more was not run at larger sizes. ")
-    out = section("results_comparison_small_", SMALL, "Small sizes: HadathSQL driver, Standard SQL CTE, PL/Python UDF",
-                  "Settings in comparison_small.conf." + mem + NOTE3)
+    out = section("results_cte_evaluation_", SMALL, "Small sizes: Standard SQL CTE (driver as the correctness reference)",
+                  "Settings in cte_evaluation.conf." + mem + NOTE3)
     out += section("results_driver_vs_plpython_", LARGE, "Large sizes: HadathSQL driver against PL/Python UDF",
                    "Settings in driver_vs_plpython.conf." + mem + NOTE3)
     return out

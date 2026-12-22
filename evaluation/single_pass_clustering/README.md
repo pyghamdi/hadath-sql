@@ -38,8 +38,9 @@ The drivers and the Array CTE (non-standard) of the preliminary runs were remove
   `single_pass_clustering/sp_clustering.sql`.
 - `prep_cte_standard.sql`, `run_cte_standard.sql`: the Standard SQL CTE and its input
   preparation.
-- `ablation.conf`, `comparison_small.conf`, `driver_vs_plpython.conf`: settings of the
-  ablation and of the comparison with the baselines (CTE, PL/Python UDF).
+- `ablation.conf`, `cte_evaluation.conf`, `driver_vs_plpython.conf`: settings of the
+  ablation, of the evaluation of the Standard SQL CTE, and of the comparison of the
+  driver with the PL/Python UDF.
 - `udf_plpython_clustering.sql`, `udf_plpython_tfidf.sql`: the PL/Python UDF baselines
   of clustering and of the TF-IDF stage (`PLPYTHON_UDF.md`).
 - `setup_db.sh`: installs everything into an empty database (e.g. on the remote server)

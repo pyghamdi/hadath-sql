@@ -115,8 +115,8 @@ do that:
 
 The UDF is the second baseline of the comparison (`STANDARD_SQL_COMPARISON.md`), next
 to the Standard SQL CTE: it computes the same clusters inside the database, but not in
-standard SQL. Its key in `run_point.sh` is `plpython`; it runs in `comparison_small.conf`
-(with the CTE and the driver) and `driver_vs_plpython.conf` (with the driver). For each
+standard SQL. Its key in `run_point.sh` is `plpython`; it runs in `driver_vs_plpython.conf`
+(with the driver; the CTE is evaluated separately in `cte_evaluation.conf`). For each
 run, `run_point.sh` records its time (`plpython_s`) and the peak private memory of its
 server process (`plpython_mb`, `RssAnon`), which includes the Python heap described
 under *Memory* above. `setup_db.sh` installs it when `plpython3u` is available.

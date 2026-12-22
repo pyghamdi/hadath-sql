@@ -10,8 +10,8 @@ the datasets and the server setup used here as well.
 | Solution | Status |
 |---|---|
 | HadathSQL driver (`single_pass_clustering/sp_clustering.sql`; key `driver`) | ready |
-| Standard SQL CTE (`prep_cte_standard.sql`, `run_cte_standard.sql`; key `cte-standard`) | ready (`comparison_small.conf`) |
-| PL/Python UDF (`udf_plpython_clustering.sql`; key `plpython`) | ready, not yet run in a server (`comparison_small.conf`, `driver_vs_plpython.conf`) |
+| Standard SQL CTE (`prep_cte_standard.sql`, `run_cte_standard.sql`; key `cte-standard`) | ready (`cte_evaluation.conf`) |
+| PL/Python UDF (`udf_plpython_clustering.sql`; key `plpython`) | ready, not yet run in a server (`driver_vs_plpython.conf`) |
 | TF-IDF stage in standard SQL (`tfidf_standard.sql`) | ready (`run_tfidf_comparison.py`) |
 | TF-IDF stage in a PL/Python UDF with scikit-learn (`udf_plpython_tfidf.sql`) | ready (`run_tfidf_comparison.py`) |
 
@@ -32,15 +32,16 @@ and processing the documents in the order `(ts, doc_id)`:
 The CTE is far slower than the other two (in a partial laptop run of 2026-10-20, 808 s
 at 3,200 tweets and 638 s at 400 news documents, about four times as long with every
 doubling; on the server, more than 30 minutes at 200 news documents and threshold 1),
-so the comparison runs in two sweeps:
+so the comparison runs in two separate sweeps, whose results the paper merges: the CTE
+alone at small sizes, and the driver against the PL/Python UDF at large sizes.
 
-| | `comparison_small.conf` | `driver_vs_plpython.conf` |
+| | `cte_evaluation.conf` | `driver_vs_plpython.conf` |
 |---|---|---|
-| methods | driver, cte-standard, plpython | driver, plpython |
+| methods | cte-standard (driver only as the reference of the correctness check) | driver, plpython |
 | Synthetic-Tweets | 100, 200, …, 6,400 (7 sizes) | 100, 200, …, 1,638,400 (15 sizes) |
-| Synthetic-News | 25, 50, …, 800 (6 sizes) | 25, 50, …, 409,600 (15 sizes) |
+| Synthetic-News | 25, 50, …, 400 (5 sizes) | 25, 50, …, 409,600 (15 sizes) |
 | thresholds | 0.2, 0.4, 0.6, 0.8 | 0.2, 0.4, 0.6, 0.8 |
-| results | `results_comparison_small_*.csv` | `results_driver_vs_plpython_*.csv` |
+| results | `results_cte_evaluation_*.csv` | `results_driver_vs_plpython_*.csv` |
 
 For the introduction of the paper, `motivation_cte.conf` runs the three methods at the
 same small points with no time limit (thresholds 0.2 and 0.8; tweets 100, 200, …,
@@ -60,7 +61,7 @@ same small points with no time limit (thresholds 0.2 and 0.8; tweets 100, 200, �
   includes reading its input and writing the three output tables. Not included: building
   the weights table `sp_tfidf`, which is shared by all methods.
 - Time limit: no run is stopped (`TIMEOUT=0`). A method whose run takes one hour or more
-  in `comparison_small.conf` (`TIME_LIMIT=3600`), or two hours or more in
+  in `cte_evaluation.conf` (`TIME_LIMIT=3600`), or two hours or more in
   `driver_vs_plpython.conf` (`TIME_LIMIT=7200`), or fails (e.g. out of memory), is not
   run at the larger sizes of the same dataset and threshold; the run that crossed the
   limit is recorded with its full time. With quadratic growth, that last run can take
@@ -141,11 +142,11 @@ the standard-SQL query (2026-11-23), were removed; they are in the repository's 
    the driver: `bash run_point.sh synthetic_news 200 0.4 driver,plpython 0`.
 2. After the ablation has finished (never at the same time as another sweep), one
    after the other:
-   `nohup bash sweep.sh comparison_small.conf > sweep_comparison_small.log 2>&1 &`, then
-   `nohup bash sweep.sh driver_vs_plpython.conf > sweep_driver_vs_plpython.log 2>&1 &`.
+   `nohup bash sweep.sh driver_vs_plpython.conf > sweep_driver_vs_plpython.log 2>&1 &`, then
+   `nohup bash sweep.sh cte_evaluation.conf > sweep_cte_evaluation.log 2>&1 &`.
 3. Resuming, starting over when the code changed (`.version` files), and the server
    check work as for the ablation.
-4. Copy back `results_comparison_*.csv` with their `.version` files and the logs, and run
+4. Copy back `results_driver_vs_plpython_*.csv` and `results_cte_evaluation_*.csv` with their `.version` files and the logs, and run
    `python3 render_results.py` to update the results tables here.
 
 The preliminary light run on the laptop also timed the Standard SQL CTE at 200 to
