@@ -1,7 +1,7 @@
 -- Run single-pass clustering over the 100 rows in test_data.
--- The function creates test_sp_clusters_tfidf, test_sp_clusters_clusters,
+-- The procedure creates test_sp_clusters_tfidf, test_sp_clusters_clusters,
 -- test_sp_clusters_summed_centroids, and test_sp_clusters_assignments.
-SELECT hsql_single_pass_clustering(
+CALL hsql_single_pass_clustering(
 		'test_data',
 		'doc_id',
 		'txt',

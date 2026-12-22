@@ -3,11 +3,12 @@
 -- with EXECUTE ... USING, so they are parsed and planned at every execution.
 -- Everything else as in the HadathSQL driver: summed centroids, indexes, stored
 -- norms, statistics refresh, and merged statements.
--- Installed as hsql_spc_hadathsql_noprep (tables via hsql_spc_hadathsql_noprep_tbls), with the signature of
--- hsql_single_pass_clustering_tfidf. Comments are the HadathSQL driver's and may
+-- Installed as the procedure hsql_spc_hadathsql_noprep (tables via hsql_spc_hadathsql_noprep_tbls), with the signature of
+-- the procedure hsql_single_pass_clustering_tfidf (run with CALL). Comments are the HadathSQL driver's and may
 -- mention what this variant removes.
 
 DROP FUNCTION IF EXISTS hsql_spc_hadathsql_noprep_tbls(text, text, text, boolean);
+DROP FUNCTION IF EXISTS hsql_spc_hadathsql_noprep(text, text, text, text, text, float, boolean);
 CREATE OR REPLACE FUNCTION hsql_spc_hadathsql_noprep_tbls(
     clusters_tbl text,
     centroid_tbl text,
@@ -68,16 +69,17 @@ END;
 $$ LANGUAGE plpgsql;
 
 
-CREATE OR REPLACE FUNCTION hsql_spc_hadathsql_noprep(
+CREATE OR REPLACE PROCEDURE hsql_spc_hadathsql_noprep(
     input_tbl text,
     doc_id_col text,
     ts_col text,
     tfidf_tbl text,
     output_tbl text,
     threshold float DEFAULT 0.7,
-    overwrite_output boolean DEFAULT FALSE
+    overwrite_output boolean DEFAULT FALSE,
+    commit_every integer DEFAULT 1000
 )
-RETURNS VOID AS $$
+AS $$
 DECLARE
     -- Dynamic SQL statements; formatted once, then prepared (PREPARE) once, so
     -- that each document executes them without parsing or planning them again.
@@ -102,6 +104,10 @@ DECLARE
     stmt_name text;                 -- Name of a leftover prepared statement to deallocate.
     next_analyze integer := 16;     -- Document count at which statistics are next refreshed.
 BEGIN
+    IF commit_every IS NULL OR commit_every < 0 THEN
+        RAISE EXCEPTION 'commit_every must be 0 (never commit) or positive, not %', commit_every;
+    END IF;
+
 
     IF to_regclass(format('%I', tfidf_tbl)) IS NULL THEN
         RAISE EXCEPTION 'TF-IDF table % does not exist; build it with hsql_create_tf_idf_tbl.',
@@ -233,6 +239,14 @@ BEGIN
     );
 
 
+    -- Commit the (empty) output tables before the first document. Besides starting
+    -- the first batch, this fails at once, before any clustering work, when the
+    -- procedure is called where it cannot commit (inside an explicit transaction or
+    -- from a function), instead of after the first commit_every documents.
+    IF commit_every > 0 THEN
+        COMMIT;
+    END IF;
+
     RAISE NOTICE '########################################################';
     RAISE NOTICE 'Starting standard SQL single-pass clustering...';
     RAISE NOTICE '########################################################';
@@ -263,18 +277,28 @@ BEGIN
         EXECUTE add_document_query USING assigned_cluster_id, doc_id;
         doc_count := doc_count + 1;
 
-        -- The cluster and centroid tables grow from empty during the pass, which runs
-        -- in one transaction, so autovacuum neither sees their rows nor learns of the
-        -- change until the pass ends. ANALYZE runs inside the transaction. Without it,
-        -- the planner keeps planning for empty tables and, once the centroid table is
-        -- large, chooses (and the prepared statements keep) a plan that scans the whole
-        -- centroid table for every document instead of using the term index.
-        -- Refreshing the statistics each time the number of documents doubles costs
-        -- only about log2(N) ANALYZE runs, and each one invalidates the cached plans,
-        -- so the prepared statements are planned again with the current sizes.
+        -- The cluster and centroid tables grow from empty during the pass. When the pass
+        -- is one transaction (commit_every = 0), autovacuum neither sees their rows nor
+        -- learns of the change until the pass ends; when it commits, autovacuum visits
+        -- each table at most once a minute (autovacuum_naptime) and analyzes it only
+        -- after enough changes, so at the start of the pass, while the tables grow
+        -- fastest relative to their size, it lags behind. ANALYZE runs inside the
+        -- transaction. Without it, the planner keeps planning for (nearly) empty tables
+        -- and, once the centroid table is large, chooses (and the prepared statements
+        -- keep) a plan that scans the whole centroid table for every document instead
+        -- of using the term index. Refreshing the statistics each time the number of
+        -- documents doubles costs only about log2(N) ANALYZE runs, and each one
+        -- invalidates the cached plans, so the prepared statements are planned again
+        -- with the current sizes.
         IF doc_count >= next_analyze THEN
             EXECUTE format('ANALYZE %I, %I', clusters_tbl, centroid_tbl);
             next_analyze := next_analyze * 2;
+        END IF;
+
+        -- End the batch: from here on, the old versions of the centroid entries the
+        -- batch updated can be removed, and the batch survives a later failure.
+        IF commit_every > 0 AND doc_count % commit_every = 0 THEN
+            COMMIT;
         END IF;
     END LOOP;
 

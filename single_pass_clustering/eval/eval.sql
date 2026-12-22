@@ -234,7 +234,7 @@ BEGIN
                 );
 
                 v_started_at := clock_timestamp();
-                PERFORM hsql_single_pass_clustering(
+                PERFORM hsql_single_pass_clustering_atomic(
                     p_input_view,
                     p_doc_id_col,
                     p_text_col,

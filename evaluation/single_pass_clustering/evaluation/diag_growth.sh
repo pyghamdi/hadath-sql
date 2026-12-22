@@ -44,7 +44,7 @@ SET client_min_messages = warning;
 SET random_page_cost = 1.1;
 BEGIN;
 SELECT clock_timestamp() AS t0 \gset
-SELECT hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drv',:th,TRUE);
+SELECT hsql_single_pass_clustering_tfidf_atomic('sp_docs','doc_id','ts','sp_tfidf','drv',:th,TRUE);
 SELECT round(extract(epoch FROM clock_timestamp() - :'t0'::timestamptz)::numeric, 3) AS secs \gset
 SELECT count(*) AS clusters FROM drv_clusters \gset
 SELECT round(avg(r)::numeric, 1) AS jr, round(avg(c)::numeric, 1) AS cc FROM (

@@ -7,7 +7,8 @@
 #   setting: synthetic_tweets | synthetic_news (datasets of gen_synthetic_data.sql)
 #   methods: comma-separated subset of
 #            driver,noidx,mean,noprep,noopt,cte-standard
-#     driver = HadathSQL driver, hsql_single_pass_clustering_tfidf (sp_clustering.sql)
+#     driver = HadathSQL driver, the procedure hsql_single_pass_clustering_tfidf
+#              (sp_clustering.sql; commits every 1000 documents)
 #     noidx  = HadathSQL driver without indexes (reads the unindexed copy)
 #     mean   = HadathSQL driver without summed centroids (running means)
 #     noprep = HadathSQL driver without prepared statements
@@ -62,35 +63,45 @@ for line in sys.stdin:
 sys.exit(1)' "$1" "$2"
 }
 # mem_sampler <application_name> <file>: finds the server process of the session with
-# that application_name and, every 0.1 s, writes the peak of its private memory
+# that application_name and, every 0.05 s, writes the peak of its private memory
 # (RssAnon of /proc/<pid>/status, in kB) to <file>. Runs until killed. Linux only.
 mem_sampler() {
   local app=$1 out=$2 pid="" k v rest peak=0
   while :; do
     [ -z "$pid" ] && pid=$(psql -At -c "SELECT pid FROM pg_stat_activity WHERE application_name = '$app' LIMIT 1" 2>/dev/null)
     if [ -n "$pid" ] && [ -r "/proc/$pid/status" ]; then
-      while read -r k v rest; do
-        if [ "$k" = RssAnon: ]; then
-          if (( v > peak )); then peak=$v; echo "$peak" > "$out"; fi
-          break
-        fi
-      done < "/proc/$pid/status"
+      # The process can exit between the test and the read: ignore that error.
+      { while read -r k v rest; do
+          if [ "$k" = RssAnon: ]; then
+            if (( v > peak )); then peak=$v; echo "$peak" > "$out"; fi
+            break
+          fi
+        done < "/proc/$pid/status"; } 2>/dev/null
     fi
-    sleep 0.1
+    sleep 0.05
   done
 }
 
 # timed <psql args...>: runs psql under the statement timeout; prints seconds, TIMEOUT,
 # SLEPT, or ERROR. If MEMF is set (and /proc exists), the peak private memory of the
 # session's server process is sampled and the maximum over runs is kept in $MEMF (kB).
+# With sampling, the session waits 0.3 s before the measured statements, so that the
+# sampler has found its process when they start (even a run of a few milliseconds is
+# then sampled), and 0.1 s after them; psql itself writes the start and end times
+# around the measured statements, so these waits are not part of the time.
 timed() {
-  local t0 t1 res app="hsql_eval_$$_$RANDOM" spid=""
+  local t0 t1 res app="hsql_eval_$$_$RANDOM" spid="" pre=() post=() mark="$TMPD/mark"
   if [ -n "$MEMF" ] && [ -d /proc ]; then
-    rm -f "$MEMF.run"; mem_sampler "$app" "$MEMF.run" & spid=$!
+    rm -f "$MEMF.run" "$mark.0" "$mark.1"; mem_sampler "$app" "$MEMF.run" & spid=$!
+    local stamp="perl -MTime::HiRes=time -e 'printf \"%.3f\", time'"
+    pre=(-c "SELECT pg_sleep(0.3)" -c "\\! $stamp > $mark.0")
+    post=(-c "\\! $stamp > $mark.1" -c "SELECT pg_sleep(0.1)")
   fi
   t0=$(now)
-  if PGAPPNAME=$app PGOPTIONS="-c statement_timeout=${TIMEOUT}s -c client_min_messages=warning" psql "$@" >/dev/null 2>"$ERR"; then
+  if PGAPPNAME=$app PGOPTIONS="-c statement_timeout=${TIMEOUT}s -c client_min_messages=warning" psql "${pre[@]}" "$@" "${post[@]}" >/dev/null 2>"$ERR"; then
     t1=$(now)
+    # Only a sampled run writes the marks (those of an earlier run must not be read).
+    [ ${#pre[@]} -gt 0 ] && [ -s "$mark.0" ] && [ -s "$mark.1" ] && { t0=$(cat "$mark.0"); t1=$(cat "$mark.1"); }
     if slept_between "$t0" "$t1"; then res=SLEPT; else res=$(echo "$t1 - $t0" | bc); fi
   elif grep -q "statement timeout" "$ERR"; then
     t1=$(now)
@@ -142,11 +153,11 @@ psql -c "DROP TABLE IF EXISTS sp_tfidf_noidx" -c "CREATE TABLE sp_tfidf_noidx AS
 
 d1=NA; sum=NA; sumidx=NA; sumidxp=NA; d2=NA; driver=NA; noidx=NA; mean=NA; noprep=NA; noopt=NA; cte_array=NA; cte_standard=NA; plpython=NA
 # The memory of the compared methods is sampled; that of the ablation variants is not.
-has driver && driver=$(MEMF=$TMPD/driver measure -c "SELECT hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
-has noidx && noidx=$(measure -c "SELECT hsql_spc_hadathsql_noidx('sp_docs','doc_id','ts','sp_tfidf_noidx','dnoidx',$TH,TRUE)")
-has mean && mean=$(measure -c "SELECT hsql_spc_hadathsql_mean('sp_docs','doc_id','ts','sp_tfidf','dmean',$TH,TRUE)")
-has noprep && noprep=$(measure -c "SELECT hsql_spc_hadathsql_noprep('sp_docs','doc_id','ts','sp_tfidf','dnoprep',$TH,TRUE)")
-has noopt && noopt=$(measure -c "SELECT hsql_spc_hadathsql_noopt('sp_docs','doc_id','ts','sp_tfidf_noidx','dnoopt',$TH,TRUE)")
+has driver && driver=$(MEMF=$TMPD/driver measure -c "CALL hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
+has noidx && noidx=$(measure -c "CALL hsql_spc_hadathsql_noidx('sp_docs','doc_id','ts','sp_tfidf_noidx','dnoidx',$TH,TRUE)")
+has mean && mean=$(measure -c "CALL hsql_spc_hadathsql_mean('sp_docs','doc_id','ts','sp_tfidf','dmean',$TH,TRUE)")
+has noprep && noprep=$(measure -c "CALL hsql_spc_hadathsql_noprep('sp_docs','doc_id','ts','sp_tfidf','dnoprep',$TH,TRUE)")
+has noopt && noopt=$(measure -c "CALL hsql_spc_hadathsql_noopt('sp_docs','doc_id','ts','sp_tfidf_noidx','dnoopt',$TH,TRUE)")
 has cte-standard && cte_standard=$(MEMF=$TMPD/cte measure -v th="$TH" -f prep_cte_standard.sql -f run_cte_standard.sql)
 has plpython && plpython=$(MEMF=$TMPD/plpython measure -c "SELECT hsql_spc_plpython('sp_docs','doc_id','ts','sp_tfidf','dplpy',$TH,TRUE)")
 driver_mb=$(mem_mb "$TMPD/driver"); cte_mb=$(mem_mb "$TMPD/cte"); plpython_mb=$(mem_mb "$TMPD/plpython")

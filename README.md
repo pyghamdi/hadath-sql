@@ -73,10 +73,13 @@ hadath-sql/
 SELECT hsql_create_tf_idf_tbl('docs', 'doc_id', 'txt', 'docs_tfidf', true);
 ```
 
-**Run single-pass clustering** on a timestamp-ordered corpus:
+**Run single-pass clustering** on a timestamp-ordered corpus (a procedure that commits
+every 1,000 documents; `hsql_single_pass_clustering_atomic` is the same as a function,
+run with `SELECT` in one transaction; see `single_pass_clustering/sp_clustering.sql`
+for when to use which):
 
 ```sql
-SELECT hsql_single_pass_clustering(
+CALL hsql_single_pass_clustering(
     'docs', 'doc_id', 'txt', 'ts',
     'sp_clusters', 0.3, true
 );

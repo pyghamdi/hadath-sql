@@ -11,7 +11,9 @@ both when `plpython3u` is available.
 parameters and output tables as the HadathSQL driver
 `hsql_single_pass_clustering_tfidf`. The difference is that the clustering runs as
 Python code inside the database server process, without one SQL statement per
-document.
+document. It is a function, so the whole pass is one transaction, like the driver's
+alternative `hsql_single_pass_clustering_tfidf_atomic`; the driver itself is a
+procedure that commits every 1,000 documents.
 
 ```sql
 \i udf_plpython_clustering.sql      -- needs plpython3u; run as a superuser
@@ -114,7 +116,7 @@ do that:
 The UDF is the second baseline of the comparison (`STANDARD_SQL_COMPARISON.md`), next
 to the Standard SQL CTE: it computes the same clusters inside the database, but not in
 standard SQL. Its key in `run_point.sh` is `plpython`; it runs in `comparison_small.conf`
-(with the CTE and the driver) and `comparison_large.conf` (with the driver). For each
+(with the CTE and the driver) and `driver_vs_plpython.conf` (with the driver). For each
 run, `run_point.sh` records its time (`plpython_s`) and the peak private memory of its
 server process (`plpython_mb`, `RssAnon`), which includes the Python heap described
 under *Memory* above. `setup_db.sh` installs it when `plpython3u` is available.

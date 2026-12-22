@@ -63,7 +63,7 @@ GEN = {
     "synthetic_tweets": dict(topic_words=8, vocab=12, bg_words=4, bg_vocab=2000),
     "synthetic_news": dict(topic_words=200, vocab=200, bg_words=200, bg_vocab=20000),
 }
-SIZES = {   # the doubling sequence of the clustering evaluation (comparison_large.conf)
+SIZES = {   # the doubling sequence of the clustering evaluation (driver_vs_plpython.conf)
     "synthetic_tweets": [100 * 2 ** i for i in range(15)],  # 100 .. 1,638,400
     "synthetic_news": [25 * 2 ** i for i in range(15)],     # 25 .. 409,600
 }

@@ -23,9 +23,9 @@ the variants are generated from `single_pass_clustering/sp_clustering.sql` by
 `make_ablation_variants.py` (run by `setup_db.sh`; rerun it whenever
 `sp_clustering.sql` changes).
 
-| Driver | Key | What is removed | File (function) |
+| Driver | Key | What is removed | File (procedure) |
 |---|---|---|---|
-| HadathSQL | `driver` | nothing | `single_pass_clustering/sp_clustering.sql` (`hsql_single_pass_clustering_tfidf`) |
+| HadathSQL | `driver` | nothing | `single_pass_clustering/sp_clustering.sql` (`hsql_single_pass_clustering_tfidf`, run with `CALL`; the variants are procedures too) |
 | without indexes | `noidx` | the index on the TF-IDF table's `doc_id` (the driver reads an unindexed copy) and the term index of the centroid table, so every document scans both tables; the primary keys stay, since the upsert needs the one on (cid, term) | `driver_variant_hadathsql_no_index.sql` (`hsql_spc_hadathsql_noidx`) |
 | without summed centroids | `mean` | centroids stored as running means instead of sums, so adding a document rewrites the whole centroid and recomputes its norm from it | `driver_variant_hadathsql_mean.sql` (`hsql_spc_hadathsql_mean`) |
 | without prepared statements | `noprep` | the per-document statements are parsed and planned at every execution | `driver_variant_hadathsql_no_prepared.sql` (`hsql_spc_hadathsql_noprep`) |

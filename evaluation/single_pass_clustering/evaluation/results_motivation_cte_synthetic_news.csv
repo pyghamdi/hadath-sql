@@ -1,0 +1,11 @@
+setting,n,threshold,clusters,tfidf_s,d1_s,sum_s,sumidx_s,sumidxp_s,d2_s,driver_s,noidx_s,mean_s,noprep_s,noopt_s,cte-array_s,cte-standard_s,plpython_s,driver_mb,cte-standard_mb,plpython_mb,mismatches,load_start,load_end
+synthetic_news,25,0.2,21,.137,NA,NA,NA,NA,NA,.391,NA,NA,NA,NA,NA,21.675,.349,4.6,13.7,12.7,0,0.95,1.11
+synthetic_news,50,0.2,32,.233,NA,NA,NA,NA,NA,.831,NA,NA,NA,NA,NA,85.722,.594,5.9,19.4,17.6,0,1.11,1.11
+synthetic_news,100,0.2,45,.438,NA,NA,NA,NA,NA,1.791,NA,NA,NA,NA,NA,322.809,1.029,7.4,32.0,24.4,0,1.11,1.05
+synthetic_news,200,0.2,49,.755,NA,NA,NA,NA,NA,4.098,NA,NA,NA,NA,NA,1227.008,1.896,9.5,40.6,35.0,0,1.05,1.05
+synthetic_news,400,0.2,50,1.409,NA,NA,NA,NA,NA,8.337,NA,NA,NA,NA,NA,4480.655,3.504,9.6,41.3,53.2,0,1.05,1.03
+synthetic_news,25,0.8,25,.139,NA,NA,NA,NA,NA,.379,NA,NA,NA,NA,NA,22.295,.357,4.8,14.0,12.7,0,1.03,1.01
+synthetic_news,50,0.8,50,.231,NA,NA,NA,NA,NA,.809,NA,NA,NA,NA,NA,90.898,.627,5.7,20.6,18.2,0,1.01,0.99
+synthetic_news,100,0.8,100,.439,NA,NA,NA,NA,NA,1.861,NA,NA,NA,NA,NA,365.461,1.185,7.9,34.5,26.2,0,0.99,1.16
+synthetic_news,200,0.8,200,.758,NA,NA,NA,NA,NA,3.534,NA,NA,NA,NA,NA,1533.717,2.374,9.4,40.1,41.3,0,1.16,0.93
+synthetic_news,400,0.8,400,1.410,NA,NA,NA,NA,NA,6.791,NA,NA,NA,NA,NA,6253.120,4.820,9.5,40.2,61.9,0,0.93,1.06

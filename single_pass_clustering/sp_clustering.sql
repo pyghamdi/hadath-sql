@@ -37,18 +37,80 @@ Output tables (all created by `hsql_create_tbls_for_single_pass_clustering`);
                                          PK(cid, term), index on (term, cid))
   <output_tbl>_assignments              (doc_id PK, cid FK)
 
-Public functions:
+Public routines:
   hsql_create_tbls_for_single_pass_clustering(clusters_tbl, centroid_tbl,
                                               assignments_tbl, overwrite_tbl)
       (the driver passes <output_tbl>_clusters, <output_tbl>_summed_centroids,
       and <output_tbl>_assignments)
+
+  The driver (procedures, run with CALL; commit during the pass):
   hsql_single_pass_clustering(input_tbl, doc_id_col, text_col, ts_col,
-                              output_tbl, threshold, overwrite_output)
-      Builds the TF-IDF table, then clusters (calls the function below).
+                              output_tbl, threshold, overwrite_output,
+                              commit_every)
+      Builds the TF-IDF table, then clusters (calls the procedure below).
   hsql_single_pass_clustering_tfidf(input_tbl, doc_id_col, ts_col, tfidf_tbl,
-                                    output_tbl, threshold, overwrite_output)
+                                    output_tbl, threshold, overwrite_output,
+                                    commit_every)
       Clusters using an existing TF-IDF table, e.g. to re-cluster with another
       threshold without rebuilding TF-IDF.
+
+  The alternative (functions, run with SELECT; the whole pass is one transaction):
+  hsql_single_pass_clustering_atomic(input_tbl, doc_id_col, text_col, ts_col,
+                                     output_tbl, threshold, overwrite_output)
+  hsql_single_pass_clustering_tfidf_atomic(input_tbl, doc_id_col, ts_col,
+                                           tfidf_tbl, output_tbl, threshold,
+                                           overwrite_output)
+      The same as the two procedures, without commit_every.
+
+Procedure or function
+---------------------
+Both compute the same clusters with the same code (the functions call the
+procedures with commit_every => 0) and write them to the same three output
+tables, with the same columns and contents. They differ only in how the pass is
+split into transactions:
+
+  Procedure (the driver)                 Function (..._atomic)
+  CALL hsql_single_pass_clustering(...)  SELECT hsql_single_pass_clustering_atomic(...)
+  Commits after every commit_every       Runs the whole pass in the caller's
+  documents (default 1000).              transaction.
+
+Use the procedure, unless one of the cases below applies. Why it is faster: each
+time a document is added to a cluster, the entries of its terms in the centroid
+table are updated, and PostgreSQL keeps the previous version of every updated row
+until no running transaction can see it. Within one transaction that is never the
+case before the pass ends, so the centroid table and its indexes fill with old
+versions that every later lookup passes over. After a commit, the old versions
+can be removed (page pruning, index scans, autovacuum) while the pass goes on.
+This matters where centroid entries are updated many times, i.e. at low
+thresholds (few, large clusters): measured on 51,200 synthetic tweets at
+threshold 0.2, the procedure took 62 s and the function 595 s. At high thresholds
+(most documents start their own cluster, so entries are inserted and rarely
+updated) both take the same time. The overhead of the commits themselves is
+negligible.
+
+What the procedure gives up, and when to use the function instead:
+  - All or nothing. If the function fails or is cancelled, its transaction is
+    rolled back and nothing of the pass remains (the output tables of an earlier
+    run, if overwrite_output was TRUE, are back as they were). If the procedure
+    fails, the batches it has committed remain: the output tables hold the
+    clusters of the first k * commit_every documents (a consistent state: the
+    clusters, centroids, and assignments of exactly those documents). The pass is
+    not resumed from there; run it again with overwrite_output => TRUE.
+  - Isolation. Other sessions see the output tables grow during the pass; with
+    the function they see the tables only once the pass has committed.
+  - Where it can be called. A procedure that commits must be called with CALL as
+    a statement of its own, outside an explicit transaction: not inside
+    BEGIN ... COMMIT, not from a function or a SELECT, and not from a client
+    that wraps statements in a transaction (psql with AUTOCOMMIT off; Python's
+    psycopg unless autocommit is on). Otherwise its first COMMIT fails with
+    "invalid transaction termination". Use the function to cluster as one step
+    of a larger transaction, or from code that can only call functions. (The
+    procedure with commit_every => 0 never commits and can be called anywhere a
+    CALL is allowed.)
+
+Both raise an exception if the output tables already exist and
+overwrite_output is FALSE, including the partial tables left by a failed
+procedure run.
 
 Dependencies:
   - `hsql_table_exists_any_schema(text)` from `util/table_utils.sql`
@@ -158,7 +220,7 @@ $$ LANGUAGE plpgsql;
 
 
 /* ##############################################################################
-hsql_single_pass_clustering_tfidf
+hsql_single_pass_clustering_tfidf (procedure: the driver)
 --------------------------------------------------------------------------------
 Runs single-pass clustering over the documents in `input_tbl`, using the TF-IDF
 weights already stored in `tfidf_tbl` (as built by `hsql_create_tf_idf_tbl`).
@@ -180,6 +242,12 @@ Parameters:
                       one. Default 0.7.
   overwrite_output  - If TRUE, drop and recreate the output tables when they
                       already exist; otherwise raise. Default FALSE.
+  commit_every      - Commit after every commit_every documents (and once before
+                      the first document, after the output tables are created).
+                      Default 1000. 0: never commit, so that the whole pass is
+                      one transaction (this is how
+                      hsql_single_pass_clustering_tfidf_atomic runs it). See
+                      "Procedure or function" at the top of this file.
 
 Side effects (tables created / populated):
   <output_tbl>_clusters              Cluster registry (cid, doc_count, sum_sq_norm).
@@ -206,12 +274,14 @@ Centroid update (centroids are stored as sums):
   Terms with a weight of 0 never enter a centroid. (A TF-IDF weight is 0 only
   for a term that occurs in every document.)
 
-Returns: void
-
 Example:
   -- Cluster docs(doc_id, txt, ts) in timestamp order with threshold 0.5
-  SELECT hsql_single_pass_clustering('docs', 'doc_id', 'txt', 'ts',
-                                     'doc_clusters', 0.5, TRUE);
+  CALL hsql_single_pass_clustering('docs', 'doc_id', 'txt', 'ts',
+                                   'doc_clusters', 0.5, TRUE);
+
+  -- The same as one transaction (the function)
+  SELECT hsql_single_pass_clustering_atomic('docs', 'doc_id', 'txt', 'ts',
+                                            'doc_clusters', 0.5, TRUE);
 
   -- Clusters and their sizes
   SELECT cid, doc_count FROM doc_clusters_clusters ORDER BY doc_count DESC;
@@ -233,6 +303,9 @@ Notes:
   - The statistics of the cluster and centroid tables are refreshed (ANALYZE)
     after 16, 32, 64, ... documents, so that the plans of the prepared statements
     follow the growth of these tables, which start empty.
+  - Prepared statements belong to the session, not to a transaction, so they
+    survive the commits. The loop over the documents is a cursor, which PL/pgSQL
+    keeps open across the commits.
   - Tie-breaks between equally similar clusters go to the largest `cid`,
     i.e. the most recently created cluster
     (`ORDER BY sim DESC, b_norm.cid DESC`), keeping results deterministic.
@@ -241,16 +314,21 @@ Notes:
   - The similarity check tolerates a NULL `max_similarity` (no clusters yet or
     all-zero norms) by treating it as 0, matching the cosine-formula note above.
 ############################################################################## */
-CREATE OR REPLACE FUNCTION hsql_single_pass_clustering_tfidf(
+-- Earlier versions were functions with these names and without commit_every; a call
+-- with seven arguments would be ambiguous while they exist, so they are dropped.
+DROP FUNCTION IF EXISTS hsql_single_pass_clustering_tfidf(text, text, text, text, text, float, boolean);
+DROP FUNCTION IF EXISTS hsql_single_pass_clustering(text, text, text, text, text, float, boolean);
+CREATE OR REPLACE PROCEDURE hsql_single_pass_clustering_tfidf(
     input_tbl text,
     doc_id_col text,
     ts_col text,
     tfidf_tbl text,
     output_tbl text,
     threshold float DEFAULT 0.7,
-    overwrite_output boolean DEFAULT FALSE
+    overwrite_output boolean DEFAULT FALSE,
+    commit_every integer DEFAULT 1000
 )
-RETURNS VOID AS $$
+AS $$
 DECLARE
     -- Dynamic SQL statements; formatted once, then prepared (PREPARE) once, so
     -- that each document executes them without parsing or planning them again.
@@ -275,6 +353,10 @@ DECLARE
     stmt_name text;                 -- Name of a leftover prepared statement to deallocate.
     next_analyze integer := 16;     -- Document count at which statistics are next refreshed.
 BEGIN
+    IF commit_every IS NULL OR commit_every < 0 THEN
+        RAISE EXCEPTION 'commit_every must be 0 (never commit) or positive, not %', commit_every;
+    END IF;
+
     -- Prepared statements live for the whole session; drop any left behind by an
     -- earlier call that failed before it could deallocate them.
     FOR stmt_name IN
@@ -419,6 +501,14 @@ BEGIN
     EXECUTE format('PREPARE hsql_spc_new_cluster AS %s', new_cluster_query);
     EXECUTE format('PREPARE hsql_spc_add_document(integer, integer) AS %s', add_document_query);
 
+    -- Commit the (empty) output tables before the first document. Besides starting
+    -- the first batch, this fails at once, before any clustering work, when the
+    -- procedure is called where it cannot commit (inside an explicit transaction or
+    -- from a function), instead of after the first commit_every documents.
+    IF commit_every > 0 THEN
+        COMMIT;
+    END IF;
+
     RAISE NOTICE '########################################################';
     RAISE NOTICE 'Starting standard SQL single-pass clustering...';
     RAISE NOTICE '########################################################';
@@ -448,18 +538,28 @@ BEGIN
         EXECUTE format('EXECUTE hsql_spc_add_document(%s, %s)', assigned_cluster_id, doc_id);
         doc_count := doc_count + 1;
 
-        -- The cluster and centroid tables grow from empty during the pass, which runs
-        -- in one transaction, so autovacuum neither sees their rows nor learns of the
-        -- change until the pass ends. ANALYZE runs inside the transaction. Without it,
-        -- the planner keeps planning for empty tables and, once the centroid table is
-        -- large, chooses (and the prepared statements keep) a plan that scans the whole
-        -- centroid table for every document instead of using the term index.
-        -- Refreshing the statistics each time the number of documents doubles costs
-        -- only about log2(N) ANALYZE runs, and each one invalidates the cached plans,
-        -- so the prepared statements are planned again with the current sizes.
+        -- The cluster and centroid tables grow from empty during the pass. When the pass
+        -- is one transaction (commit_every = 0), autovacuum neither sees their rows nor
+        -- learns of the change until the pass ends; when it commits, autovacuum visits
+        -- each table at most once a minute (autovacuum_naptime) and analyzes it only
+        -- after enough changes, so at the start of the pass, while the tables grow
+        -- fastest relative to their size, it lags behind. ANALYZE runs inside the
+        -- transaction. Without it, the planner keeps planning for (nearly) empty tables
+        -- and, once the centroid table is large, chooses (and the prepared statements
+        -- keep) a plan that scans the whole centroid table for every document instead
+        -- of using the term index. Refreshing the statistics each time the number of
+        -- documents doubles costs only about log2(N) ANALYZE runs, and each one
+        -- invalidates the cached plans, so the prepared statements are planned again
+        -- with the current sizes.
         IF doc_count >= next_analyze THEN
             EXECUTE format('ANALYZE %I, %I', clusters_tbl, centroid_tbl);
             next_analyze := next_analyze * 2;
+        END IF;
+
+        -- End the batch: from here on, the old versions of the centroid entries the
+        -- batch updated can be removed, and the batch survives a later failure.
+        IF commit_every > 0 AND doc_count % commit_every = 0 THEN
+            COMMIT;
         END IF;
     END LOOP;
 
@@ -477,11 +577,12 @@ $$ LANGUAGE plpgsql;
 
 
 /* ##############################################################################
-hsql_single_pass_clustering
+hsql_single_pass_clustering (procedure: the driver)
 --------------------------------------------------------------------------------
 Builds the TF-IDF weights of the documents in `input_tbl` into
 `<output_tbl>_tfidf` with `hsql_create_tf_idf_tbl`, indexes them on doc_id, and
-then clusters the documents with `hsql_single_pass_clustering_tfidf`.
+then clusters the documents with the procedure
+`hsql_single_pass_clustering_tfidf`.
 
 Parameters:
   input_tbl         - Source document table. Must contain `doc_id_col`,
@@ -495,22 +596,94 @@ Parameters:
   overwrite_output  - If TRUE, drop and recreate the output tables (including
                       `<output_tbl>_tfidf`) when they already exist; otherwise
                       raise. Default FALSE.
+  commit_every      - Commit after every commit_every documents (see
+                      hsql_single_pass_clustering_tfidf). Default 1000. The TF-IDF
+                      table is committed before the first document.
 
 Side effects: `<output_tbl>_tfidf` (doc_id, term, weight), plus the output tables
 of hsql_single_pass_clustering_tfidf.
 
+Example:
+  -- Cluster docs(doc_id, txt, ts) in timestamp order with threshold 0.5
+  CALL hsql_single_pass_clustering('docs', 'doc_id', 'txt', 'ts',
+                                   'doc_clusters', 0.5, TRUE);
+
+  -- Re-cluster with another threshold, reusing the TF-IDF table
+  CALL hsql_single_pass_clustering_tfidf('docs', 'doc_id', 'ts', 'doc_clusters_tfidf',
+                                         'doc_clusters_07', 0.7, TRUE);
+############################################################################## */
+CREATE OR REPLACE PROCEDURE hsql_single_pass_clustering(
+    input_tbl text,
+    doc_id_col text,
+    text_col text,
+    ts_col text,
+    output_tbl text,
+    threshold float DEFAULT 0.7,
+    overwrite_output boolean DEFAULT FALSE,
+    commit_every integer DEFAULT 1000
+)
+AS $$
+DECLARE
+    tfidf_tbl text := output_tbl || '_tfidf';
+BEGIN
+    RAISE NOTICE 'Building TF-IDF table %...', tfidf_tbl;
+    PERFORM hsql_create_tf_idf_tbl(input_tbl, doc_id_col, text_col, tfidf_tbl, overwrite_output);
+    EXECUTE format('CREATE INDEX ON %I (doc_id)', tfidf_tbl);
+    EXECUTE format('ANALYZE %I', tfidf_tbl);
+
+    CALL hsql_single_pass_clustering_tfidf(
+        input_tbl, doc_id_col, ts_col, tfidf_tbl, output_tbl, threshold, overwrite_output,
+        commit_every
+    );
+END;
+$$ LANGUAGE plpgsql;
+
+
+/* ##############################################################################
+hsql_single_pass_clustering_tfidf_atomic (function: the alternative)
+hsql_single_pass_clustering_atomic       (function: the alternative)
+--------------------------------------------------------------------------------
+The two procedures above as functions: the same parameters without
+commit_every, the same output tables and contents, but the whole pass runs in
+the caller's transaction (they call the procedures with commit_every => 0). Use
+them to cluster as one step of a larger transaction, from a client or code that
+can only call functions, or when a failed pass must leave nothing behind. They
+are slower than the procedures where centroid entries are updated many times
+(low thresholds), because no old row version can be removed before the
+transaction ends. See "Procedure or function" at the top of this file.
+
 Returns: void
 
 Example:
-  -- Cluster docs(doc_id, txt, ts) in timestamp order with threshold 0.5
-  SELECT hsql_single_pass_clustering('docs', 'doc_id', 'txt', 'ts',
-                                     'doc_clusters', 0.5, TRUE);
+  BEGIN;
+  SELECT hsql_single_pass_clustering_atomic('docs', 'doc_id', 'txt', 'ts',
+                                            'doc_clusters', 0.5, TRUE);
+  -- ... further statements that use doc_clusters_* ...
+  COMMIT;
 
-  -- Re-cluster with another threshold, reusing the TF-IDF table
-  SELECT hsql_single_pass_clustering_tfidf('docs', 'doc_id', 'ts', 'doc_clusters_tfidf',
-                                           'doc_clusters_07', 0.7, TRUE);
+  SELECT hsql_single_pass_clustering_tfidf_atomic('docs', 'doc_id', 'ts',
+                                                  'doc_clusters_tfidf',
+                                                  'doc_clusters_07', 0.7, TRUE);
 ############################################################################## */
-CREATE OR REPLACE FUNCTION hsql_single_pass_clustering(
+CREATE OR REPLACE FUNCTION hsql_single_pass_clustering_tfidf_atomic(
+    input_tbl text,
+    doc_id_col text,
+    ts_col text,
+    tfidf_tbl text,
+    output_tbl text,
+    threshold float DEFAULT 0.7,
+    overwrite_output boolean DEFAULT FALSE
+)
+RETURNS VOID AS $$
+BEGIN
+    CALL hsql_single_pass_clustering_tfidf(
+        input_tbl, doc_id_col, ts_col, tfidf_tbl, output_tbl, threshold, overwrite_output,
+        commit_every => 0
+    );
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION hsql_single_pass_clustering_atomic(
     input_tbl text,
     doc_id_col text,
     text_col text,
@@ -520,16 +693,10 @@ CREATE OR REPLACE FUNCTION hsql_single_pass_clustering(
     overwrite_output boolean DEFAULT FALSE
 )
 RETURNS VOID AS $$
-DECLARE
-    tfidf_tbl text := output_tbl || '_tfidf';
 BEGIN
-    RAISE NOTICE 'Building TF-IDF table %...', tfidf_tbl;
-    PERFORM hsql_create_tf_idf_tbl(input_tbl, doc_id_col, text_col, tfidf_tbl, overwrite_output);
-    EXECUTE format('CREATE INDEX ON %I (doc_id)', tfidf_tbl);
-    EXECUTE format('ANALYZE %I', tfidf_tbl);
-
-    PERFORM hsql_single_pass_clustering_tfidf(
-        input_tbl, doc_id_col, ts_col, tfidf_tbl, output_tbl, threshold, overwrite_output
+    CALL hsql_single_pass_clustering(
+        input_tbl, doc_id_col, text_col, ts_col, output_tbl, threshold, overwrite_output,
+        commit_every => 0
     );
 END;
 $$ LANGUAGE plpgsql;

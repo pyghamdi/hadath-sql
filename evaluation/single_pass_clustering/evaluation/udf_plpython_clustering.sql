@@ -8,8 +8,8 @@ PLPYTHON_UDF.md in this folder.
 hsql_spc_plpython(input_tbl, doc_id_col, ts_col, tfidf_tbl, output_tbl,
                   threshold, overwrite_output)
 
-Same parameters, output tables, and clusters as the HadathSQL driver
-hsql_single_pass_clustering_tfidf (single_pass_clustering/sp_clustering.sql), but
+Same parameters (without commit_every), output tables, and clusters as the HadathSQL
+driver hsql_single_pass_clustering_tfidf (single_pass_clustering/sp_clustering.sql), but
 the clustering runs in Python inside the database server process, with no SQL
 statement per document. The UDF talks to the database only to move the data:
 

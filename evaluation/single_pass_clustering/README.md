@@ -20,7 +20,7 @@ paper; the listings are reproduced in the paper's note `notes/cte-single-pass.te
 The evaluation of single-pass clustering, on the synthetic datasets Synthetic-Tweets
 and Synthetic-News, in two separate evaluations:
 
-- `evaluation/ABLATION.md`: the ablation of the HadathSQL driver UDF, against variants
+- `evaluation/ABLATION.md`: the ablation of the HadathSQL driver, against variants
   that each lack one optimization (indexes, summed centroids, prepared statements);
   also the datasets, how to run on a server, and the preliminary laptop runs.
 - `evaluation/STANDARD_SQL_COMPARISON.md`: HadathSQL against baselines that compute the
@@ -38,7 +38,7 @@ The drivers and the Array CTE (non-standard) of the preliminary runs were remove
   `single_pass_clustering/sp_clustering.sql`.
 - `prep_cte_standard.sql`, `run_cte_standard.sql`: the Standard SQL CTE and its input
   preparation.
-- `ablation.conf`, `comparison_small.conf`, `comparison_large.conf`: settings of the
+- `ablation.conf`, `comparison_small.conf`, `driver_vs_plpython.conf`: settings of the
   ablation and of the comparison with the baselines (CTE, PL/Python UDF).
 - `udf_plpython_clustering.sql`, `udf_plpython_tfidf.sql`: the PL/Python UDF baselines
   of clustering and of the TF-IDF stage (`PLPYTHON_UDF.md`).

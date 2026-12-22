@@ -81,8 +81,8 @@ def comparison_tables():
            " No run is stopped; a method whose run took one hour or more was not run at larger sizes. ")
     out = section("results_comparison_small_", SMALL, "Small sizes: HadathSQL driver, Standard SQL CTE, PL/Python UDF",
                   "Settings in comparison_small.conf." + mem + NOTE3)
-    out += section("results_comparison_large_", LARGE, "Large sizes: HadathSQL driver, PL/Python UDF",
-                   "Settings in comparison_large.conf." + mem + NOTE3)
+    out += section("results_driver_vs_plpython_", LARGE, "Large sizes: HadathSQL driver against PL/Python UDF",
+                   "Settings in driver_vs_plpython.conf." + mem + NOTE3)
     return out
 
 

@@ -1,9 +1,11 @@
 #!/bin/bash
-# What the driver's periodic statistics refresh is worth: the driver
-# (hsql_single_pass_clustering_tfidf), which runs ANALYZE on its cluster and centroid
+# What the driver's periodic statistics refresh is worth, with the whole pass in one
+# transaction: the function hsql_single_pass_clustering_tfidf_atomic, which runs ANALYZE on its cluster and centroid
 # tables each time the number of processed documents doubles, against a copy of it
-# without that refresh (hsql_spc_no_analyze), generated from the current
-# sp_clustering.sql. Everything else is the same, including the ANALYZE of the TF-IDF
+# without that refresh (hsql_spc_no_analyze, run with commit_every => 0), generated
+# from the procedure hsql_single_pass_clustering_tfidf in the current sp_clustering.sql.
+# (The results in results_analyze.csv were measured on 2026-12-20, when the driver was
+# the function; the function runs the same code.) Everything else is the same, including the ANALYZE of the TF-IDF
 # table when the driver creates its index.
 #
 # The whole pass runs in one transaction, so autovacuum neither sees the new rows nor
@@ -46,7 +48,7 @@ POINTS=("$@")
 
 # The driver without the periodic refresh, from the current sp_clustering.sql.
 REPO=$(cd ../../.. && pwd)
-sed -n '/^CREATE OR REPLACE FUNCTION hsql_single_pass_clustering_tfidf(/,/^\$\$ LANGUAGE plpgsql;/p' \
+sed -n '/^CREATE OR REPLACE PROCEDURE hsql_single_pass_clustering_tfidf(/,/^\$\$ LANGUAGE plpgsql;/p' \
     "$REPO/single_pass_clustering/sp_clustering.sql" \
   | sed 's/hsql_single_pass_clustering_tfidf(/hsql_spc_no_analyze(/; /IF doc_count >= next_analyze THEN/,/END IF;/d' \
   | psql -c "SET client_min_messages = warning" -f -
@@ -97,9 +99,9 @@ for point in "${POINTS[@]}"; do
   for TH in $THS; do
     grep -q "^$SETTING,$N,$TH," "$OUT" && { echo "skip $SETTING $N $TH"; continue; }
     clusters=NA; entries=NA; mism=NA; pd="NA NA"; pn="NA NA"; slow=NA; auto=NA
-    t1=$(timed "SELECT hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
+    t1=$(timed "SELECT hsql_single_pass_clustering_tfidf_atomic('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
     [[ "$t1" =~ ^[0-9.]+$ ]] && pd=$(probe drv "$last")
-    t2=$(timed "SELECT hsql_spc_no_analyze('sp_docs','doc_id','ts','sp_tfidf','dnoan',$TH,TRUE)")
+    t2=$(timed "CALL hsql_spc_no_analyze('sp_docs','doc_id','ts','sp_tfidf','dnoan',$TH,TRUE,0)")
     if [[ "$t2" =~ ^[0-9.]+$ ]]; then
       pn=$(probe dnoan "$last")
       auto=$(psql -At -c "SELECT CASE WHEN COALESCE(SUM(autoanalyze_count), 0) > 0 THEN 'yes' ELSE 'no' END
@@ -117,5 +119,5 @@ for point in "${POINTS[@]}"; do
     echo "$line" >> "$OUT"; echo "$line"
   done
 done
-psql -c "DROP FUNCTION hsql_spc_no_analyze" >/dev/null
+psql -c "DROP PROCEDURE hsql_spc_no_analyze" >/dev/null
 echo DONE

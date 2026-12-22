@@ -1,7 +1,8 @@
 #!/bin/bash
 # What the planner setting random_page_cost = 1.1, which the evaluation uses on its
 # SSD-backed server (setup_db.sh), is worth to the driver: the driver
-# (hsql_single_pass_clustering_tfidf, which sets no planner parameter) run with
+# (as the function hsql_single_pass_clustering_tfidf_atomic, the whole pass in one
+# transaction, as when this was measured; it sets no planner parameter) run with
 # random_page_cost = 1.1 and with PostgreSQL's default, 4.0, set for the session, so
 # the database's own value does not matter.
 #
@@ -83,8 +84,8 @@ for point in "${POINTS[@]}"; do
   last=$(psql -At -c "SELECT doc_id FROM sp_docs ORDER BY ts DESC, doc_id DESC LIMIT 1")
   for TH in $THS; do
     grep -q "^$SETTING,$N,$TH," "$OUT" && { echo "skip $SETTING $N $TH"; continue; }
-    t1=$(timed 1.1 "SELECT hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
-    t4=$(timed 4 "SELECT hsql_single_pass_clustering_tfidf('sp_docs','doc_id','ts','sp_tfidf','drpc',$TH,TRUE)")
+    t1=$(timed 1.1 "SELECT hsql_single_pass_clustering_tfidf_atomic('sp_docs','doc_id','ts','sp_tfidf','drv',$TH,TRUE)")
+    t4=$(timed 4 "SELECT hsql_single_pass_clustering_tfidf_atomic('sp_docs','doc_id','ts','sp_tfidf','drpc',$TH,TRUE)")
     clusters=NA; entries=NA; mism=NA; p11="NA NA"; p4="NA NA"; slow=NA
     if [[ "$t1" =~ ^[0-9.]+$ ]]; then
       clusters=$(psql -At -c "SELECT COUNT(*) FROM drv_clusters")
