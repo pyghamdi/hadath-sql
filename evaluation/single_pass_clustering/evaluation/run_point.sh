@@ -179,7 +179,7 @@ if [ -n "$ref" ]; then
   [[ "$ref" != dmean && "$mean" =~ $num ]] && compare_ref $(asg dmean) doc_id
   [[ "$ref" != dnoprep && "$noprep" =~ $num ]] && compare_ref $(asg dnoprep) doc_id
   [[ "$ref" != dnoopt && "$noopt" =~ $num ]] && compare_ref $(asg dnoopt) doc_id
-  [[ "$cte_standard" =~ $num ]] && compare_ref cte_rows_out did
+  [[ "$cte_standard" =~ $num ]] && compare_ref cte_rows_out doc_id
   [[ "$ref" != dplpy && "$plpython" =~ $num ]] && compare_ref $(asg dplpy) doc_id
 fi
 [ "$compared" -eq 0 ] && mism=NA

@@ -4,12 +4,12 @@
 DROP TABLE IF EXISTS cte_docs, cte_vec;
 
 CREATE TABLE cte_docs AS
-SELECT CAST(ROW_NUMBER() OVER (ORDER BY ts, doc_id) AS integer) AS rn, doc_id AS did
+SELECT CAST(ROW_NUMBER() OVER (ORDER BY ts, doc_id) AS integer) AS rn, doc_id
 FROM sp_docs;
 ALTER TABLE cte_docs ADD PRIMARY KEY (rn);
 
 CREATE TABLE cte_vec AS
 SELECT d.rn, CAST(t.term AS varchar(200)) AS term, t.weight AS w
-FROM sp_tfidf t JOIN cte_docs d ON d.did = t.doc_id;
+FROM sp_tfidf t JOIN cte_docs d ON d.doc_id = t.doc_id;
 CREATE INDEX ON cte_vec (rn);
 ANALYZE cte_docs, cte_vec;

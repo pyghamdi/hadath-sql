@@ -4,16 +4,16 @@
 -- Implements the driver's algorithm: TF-IDF cosine similarity, ties to the newest
 -- cluster, running-mean centroid update that drops zero weights, new clusters
 -- seeded with the document's full vector.
--- State rows (i, kind, cid, term, w, cnt, did) after i documents:
+-- State rows (i, kind, cid, term, w, cnt, doc_id) after i documents:
 --   'T' centroid entry (cid, term, w)    'K' cluster size (cid, cnt)
 --   'S' sentinel (keeps the state non-empty)
--- Iteration i also produces one row 'M' (cid, did), the assignment of document i. It
+-- Iteration i also produces one row 'M' (cid, doc_id), the assignment of document i. It
 -- is not part of the state: no later iteration reads it, so it is not carried over,
 -- and the final SELECT collects the 'M' rows of all iterations.
--- Writes the assignments to cte_rows_out(did, cid). Threshold: psql variable :th.
+-- Writes the assignments to cte_rows_out(doc_id, cid). Threshold: psql variable :th.
 DROP TABLE IF EXISTS cte_rows_out;
 CREATE TABLE cte_rows_out AS
-WITH RECURSIVE sp(i, kind, cid, term, w, cnt, did) AS (
+WITH RECURSIVE sp(i, kind, cid, term, w, cnt, doc_id) AS (
   SELECT 0, CAST('S' AS varchar(1)), 0, CAST(NULL AS varchar(200)),
          CAST(NULL AS double precision), 0, 0
   UNION ALL
@@ -41,7 +41,7 @@ WITH RECURSIVE sp(i, kind, cid, term, w, cnt, did) AS (
            WHEN k.n = 3 THEN 1
            ELSE f.cnt
          END,
-         f.did
+         f.doc_id
   FROM (
     SELECT e.*,
            CASE WHEN e.att = 1 THEN e.bestcid ELSE COALESCE(e.maxcid, 0) + 1 END AS tcid,
@@ -74,12 +74,12 @@ WITH RECURSIVE sp(i, kind, cid, term, w, cnt, did) AS (
                      CASE WHEN sp.kind = 'S' THEN x.term ELSE sp.term END AS term,
                      CASE WHEN sp.kind = 'S' THEN x.w ELSE sp.w END AS w,
                      sp.cnt,
-                     CASE WHEN sp.kind = 'S' THEN x.did ELSE sp.did END AS did
+                     CASE WHEN sp.kind = 'S' THEN x.doc_id ELSE sp.doc_id END AS doc_id
               FROM sp
               LEFT JOIN (
-                SELECT v.rn, CAST('D' AS varchar(1)) AS kind, v.term, v.w, 0 AS did FROM cte_vec v
+                SELECT v.rn, CAST('D' AS varchar(1)) AS kind, v.term, v.w, 0 AS doc_id FROM cte_vec v
                 UNION ALL
-                SELECT o.rn, 'S', NULL, NULL, o.did FROM cte_docs o
+                SELECT o.rn, 'S', NULL, NULL, o.doc_id FROM cte_docs o
               ) x ON sp.kind = 'S' AND x.rn = sp.i + 1
               WHERE sp.i < (SELECT COUNT(*) FROM cte_docs)
             ) a
@@ -99,5 +99,5 @@ WITH RECURSIVE sp(i, kind, cid, term, w, cnt, did) AS (
      OR (k.n = 2 AND f.kind = 'S')
      OR (k.n = 3 AND f.kind = 'S' AND f.att = 0)
 )
-SELECT did, cid FROM sp
+SELECT doc_id, cid FROM sp
 WHERE kind = 'M';
