@@ -79,30 +79,25 @@ Parameters:
   output_tbl            - Name of the table to create, `(doc_id, term, weight)`
   overwrite_output_tbl  - If TRUE, drop and recreate the output table when it
                           already exists; if FALSE (the default), raise an error
-  unlogged              - If TRUE (the default), create the output table as UNLOGGED:
-                          it is not written to the write-ahead log, which makes
-                          building it much faster, but it is emptied after a crash
-                          and not replicated to standby servers. The table holds
-                          derived data that can be rebuilt from input_tbl. Pass
-                          FALSE for a regular (logged) table.
+  unlogged              - If FALSE (the default), create a regular (logged) table.
+                          If TRUE, create the output table as UNLOGGED: it is not
+                          written to the write-ahead log, which makes building it
+                          faster, but it is emptied after a crash and not
+                          replicated to standby servers. The table holds derived
+                          data that can be rebuilt from input_tbl.
 
 Example:
   SELECT hsql_create_tf_idf_tbl('docs', 'doc_id', 'txt', 'docs_tfidf', TRUE);
 
-Steps (one CREATE TABLE AS statement):
-  1. Convert each document to a tsvector and extract its terms and counts via
-     hsql_term_counts
-  2. Build TF-per-document and DF-per-term aggregates using CTEs
-  3. Compute the TF-IDF weights into the output table
-
-Parallel execution:
-  to_tsvector can run in parallel workers. How many PostgreSQL uses is set by the
-  configuration, not by this function: max_parallel_workers_per_gather (default
-  2), max_parallel_workers (default 8), max_worker_processes (default 8; needs a
-  restart), and the size of input_tbl, which the parallel_workers storage
-  parameter overrides (ALTER TABLE ... SET (parallel_workers = n)). The function
-  sets parallel_tuple_cost = 0 while it runs, since the planner underestimates the
-  cost of to_tsvector and would otherwise not use the workers.
+Steps:
+  1. Create the empty output table
+  2. Count the documents (N, the constant total_docs of the query)
+  3. Fill the table with one INSERT ... SELECT statement, whose CTEs are
+       term_count_per_doc   (doc_id, term, term_count): each document's terms and
+                            counts, from to_tsvector and hsql_term_counts
+       total_terms_per_doc  (doc_id, total_terms): number of terms per document
+       document_frequency   (term, df): number of documents containing each term
+     and whose final SELECT joins them and computes the weights
 
 Returns:
   void
@@ -120,7 +115,7 @@ CREATE OR REPLACE FUNCTION hsql_create_tf_idf_tbl(
     text_col text,
     output_tbl text,
     overwrite_output_tbl boolean DEFAULT FALSE,
-    unlogged boolean DEFAULT TRUE
+    unlogged boolean DEFAULT FALSE
 )
 RETURNS VOID AS $$
 DECLARE
@@ -145,52 +140,45 @@ BEGIN
     EXECUTE format('SELECT COUNT(*) FROM %I', input_tbl) INTO total_docs;
     RAISE NOTICE 'Building TF-IDF table % from % documents of %', output_tbl, total_docs, input_tbl;
 
-    -- Build the table in one CREATE TABLE AS statement (an INSERT ... SELECT is never
-    -- run in parallel). The text of each document is converted to a tsvector in a
-    -- subquery with OFFSET 0, which the planner does not merge into the outer query,
-    -- so that to_tsvector, the most expensive step, can run in parallel workers.
     EXECUTE format(
-        'CREATE %s TABLE %I AS
-         WITH doc_term_counts AS (
-             SELECT
-                 src.doc_id,
-                 terms.term,
-                 terms.term_count
-             FROM (
-                 SELECT %I AS doc_id, to_tsvector(''english'', coalesce(%I, '''')) AS tsv
-                 FROM %I
-                 OFFSET 0
-             ) AS src
-             CROSS JOIN LATERAL hsql_term_counts(src.tsv) AS terms(term, term_count)
+        'CREATE %s TABLE %I (doc_id INTEGER, term TEXT, weight FLOAT)',
+        CASE WHEN unlogged THEN 'UNLOGGED' ELSE '' END,
+        output_tbl
+    );
+
+    -- The number of documents N enters the query as a constant (total_docs).
+    EXECUTE format(
+        'INSERT INTO %I (doc_id, term, weight)
+         WITH term_count_per_doc AS (
+             SELECT d.%I AS doc_id, tc.term, tc.term_count
+             FROM %I AS d
+             CROSS JOIN LATERAL hsql_term_counts(
+                 to_tsvector(''english'', coalesce(d.%I, '''')))
+                 AS tc(term, term_count)
          ),
-         tf_per_doc AS (
-             SELECT doc_id, SUM(term_count) AS tf
-             FROM doc_term_counts
+         total_terms_per_doc AS (
+             SELECT doc_id, SUM(term_count) AS total_terms
+             FROM term_count_per_doc
              GROUP BY doc_id
          ),
-         df_per_term AS (
+         document_frequency AS (
              SELECT term, COUNT(*) AS df
-             FROM doc_term_counts
+             FROM term_count_per_doc
              GROUP BY term
          )
-         SELECT
-             dtc.doc_id::INTEGER AS doc_id,
-             dtc.term::TEXT AS term,
-             ((dtc.term_count::FLOAT / tf.tf) * LOG(%s::FLOAT / df.df))::FLOAT AS weight
-         FROM doc_term_counts AS dtc
-         JOIN tf_per_doc AS tf ON dtc.doc_id = tf.doc_id
-         JOIN df_per_term AS df ON dtc.term = df.term',
-        CASE WHEN unlogged THEN 'UNLOGGED' ELSE '' END,
+         SELECT tcpd.doc_id, tcpd.term,
+             (tcpd.term_count::FLOAT / tt.total_terms)
+             * LOG(%s::FLOAT / df.df) AS weight
+         FROM term_count_per_doc AS tcpd
+         JOIN total_terms_per_doc AS tt
+             ON tcpd.doc_id = tt.doc_id
+         JOIN document_frequency AS df
+             ON tcpd.term = df.term',
         output_tbl,
         doc_id_col,
-        text_col,
         input_tbl,
+        text_col,
         total_docs
     );
 END;
-$$ LANGUAGE plpgsql
--- The planner underestimates the cost of to_tsvector, so with the default
--- parallel_tuple_cost it judges that sending the tsvectors from parallel workers
--- costs more than computing them in one process, and never uses the workers.
--- This setting applies only while the function runs.
-SET parallel_tuple_cost = 0;
+$$ LANGUAGE plpgsql;

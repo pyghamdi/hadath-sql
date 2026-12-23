@@ -3,7 +3,7 @@
 This file covers the comparison of the HadathSQL driver with two baselines that compute
 the same single-pass clustering inside the database: a recursive CTE in standard SQL
 only, and one PL/Python UDF (`PLPYTHON_UDF.md`); and of HadathSQL's TF-IDF stage with
-the same computation in standard SQL and in a PL/Python UDF with scikit-learn. HadathSQL is not compared with applications that
+the same computation in a PL/Python UDF with scikit-learn. HadathSQL is not compared with applications that
 run outside the database. It is separate from the ablation of the HadathSQL driver (`ABLATION.md`), which describes
 the datasets and the server setup used here as well.
 
@@ -12,7 +12,6 @@ the datasets and the server setup used here as well.
 | HadathSQL driver (`single_pass_clustering/sp_clustering.sql`; key `driver`) | ready |
 | Standard SQL CTE (`prep_cte_standard.sql`, `run_cte_standard.sql`; key `cte-standard`) | ready (`cte_evaluation.conf`) |
 | PL/Python UDF (`udf_plpython_clustering.sql`; key `plpython`) | ready, not yet run in a server (`driver_vs_plpython.conf`) |
-| TF-IDF stage in standard SQL (`tfidf_standard.sql`) | ready (`run_tfidf_comparison.py`) |
 | TF-IDF stage in a PL/Python UDF with scikit-learn (`udf_plpython_tfidf.sql`) | ready (`run_tfidf_comparison.py`) |
 
 ## Comparison with the baselines (clustering stage)
@@ -88,16 +87,10 @@ the repository's history (last in commit f18dd00).
 ### TF-IDF stage (`run_tfidf_comparison.py`)
 
 The clustering methods above all start from HadathSQL's weights table, built by
-`hsql_create_tf_idf_tbl`. The TF-IDF stage is compared with two baselines that build
+`hsql_create_tf_idf_tbl`. The TF-IDF stage is compared with one baseline that builds
 the same table inside the database, from the same documents table `sp_docs`:
 
 - `hadath`: `hsql_create_tf_idf_tbl`, whose terms come from `to_tsvector('english', ...)`.
-- `standard`: `tfidf_standard.sql`, the same weights with standard SQL only (paper,
-  Appendix "TF-IDF Stage in Standard SQL"): lowercasing with `LOWER`, splitting at every
-  character that is not an ASCII letter or digit (a recursive CTE generates the
-  character positions, a running count of separators numbers the words, `SUBSTRING`
-  cuts them out), stop words removed with `NOT EXISTS` against `std_stopwords`
-  (PostgreSQL's `english.stop`), and no stemming.
 - `plpython`: `hsql_tfidf_plpython` (`udf_plpython_tfidf.sql`, `PLPYTHON_UDF.md`), one
   PL/Python UDF that reads the texts through a cursor, tokenizes them as `to_tsvector`
   does (PostgreSQL's English stop words, the Snowball English stemmer of PyStemmer),
@@ -105,18 +98,17 @@ the same table inside the database, from the same documents table `sp_docs`:
   from the counts with NumPy, and writes the table. All its state is in the server
   process.
 
-On the synthetic datasets all three give the same terms, so the tables are identical;
-the runner checks each baseline against HadathSQL at every size (`<method>_mismatches`,
+On the synthetic datasets both give the same terms, so the tables are identical;
+the runner checks the baseline against HadathSQL at every size (`<method>_mismatches`,
 `<method>_max_abs_diff`). Tested on the server on 2026-12-21 at 12,800 tweets and
 1,600 news documents: the PL/Python table equals HadathSQL's (0 mismatches, largest
 difference 2.2e-16).
 
-- All three create a regular (logged) table, since standard SQL has no UNLOGGED
-  tables; PostgreSQL's default configuration (up to 2 parallel workers for the SQL
-  methods; the PL/Python UDF runs in one process), except `random_page_cost = 1.1` for
-  the database (SSD; set by `setup_db.sh`).
+- Both create a regular (logged) table, their default, and run in one process;
+  PostgreSQL's default configuration, except `random_page_cost = 1.1` for the database
+  (SSD; set by `setup_db.sh`).
 - Memory: the peak private memory (RssAnon) of each method's backend process, sampled
-  every 0.1 s (`<method>_mb`); parallel workers are not included.
+  every 0.1 s (`<method>_mb`).
 - Sizes: Synthetic-Tweets 100 to 1,638,400, Synthetic-News 25 to 409,600 (doubling; the
   sequence of the clustering evaluation, so that both report the same sizes); median
   of up to 3 runs (one run when a run takes 60 s or more); a run is stopped after
@@ -127,8 +119,9 @@ difference 2.2e-16).
   `uv run --no-project --with psycopg2-binary python run_tfidf_comparison.py`).
 
 Results: `results_tfidf_comparison_synthetic_*.csv` (server, to be run). Earlier runs
-against an external Python pipeline with scikit-learn, and a preliminary laptop run of
-the standard-SQL query (2026-11-23), were removed; they are in the repository's history.
+against an external Python pipeline with scikit-learn, a preliminary laptop run of a
+standard-SQL baseline (2026-11-23), and that baseline itself (`tfidf_standard.sql`),
+were removed; they are in the repository's history.
 
 ## How to run (remote server)
 

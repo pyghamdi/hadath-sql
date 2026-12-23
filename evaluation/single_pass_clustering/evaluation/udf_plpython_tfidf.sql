@@ -54,7 +54,7 @@ CREATE OR REPLACE FUNCTION hsql_tfidf_plpython(
     text_col text,
     output_tbl text,
     overwrite_output_tbl boolean DEFAULT FALSE,
-    unlogged boolean DEFAULT TRUE
+    unlogged boolean DEFAULT FALSE
 )
 RETURNS VOID AS $$
 import os

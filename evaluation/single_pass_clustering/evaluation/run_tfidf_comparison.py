@@ -1,19 +1,16 @@
-"""TF-IDF stage: HadathSQL (hsql_create_tf_idf_tbl) against two baselines that compute
-the same table inside the database: the same weights in standard SQL only
-(tfidf_standard.sql) and in a PL/Python UDF with scikit-learn (udf_plpython_tfidf.sql).
+"""TF-IDF stage: HadathSQL (hsql_create_tf_idf_tbl) against a baseline that computes
+the same table inside the database, in a PL/Python UDF with scikit-learn
+(udf_plpython_tfidf.sql).
 See STANDARD_SQL_COMPARISON.md, "TF-IDF stage".
 
 For each dataset and size: generate sp_docs with gen_synthetic_data.sql (same
 settings and seed as run_point.sh), then time
 
-  hadath    SELECT hsql_create_tf_idf_tbl('sp_docs', 'doc_id', 'txt', 'tfidf_sql', true, false)
-  standard  psql -f tfidf_standard.sql   (creates tfidf_std)
-  plpython  SELECT hsql_tfidf_plpython('sp_docs', 'doc_id', 'txt', 'tfidf_ply', true, false)
+  hadath    SELECT hsql_create_tf_idf_tbl('sp_docs', 'doc_id', 'txt', 'tfidf_sql', true)
+  plpython  SELECT hsql_tfidf_plpython('sp_docs', 'doc_id', 'txt', 'tfidf_ply', true)
 
-All three create a regular (logged) table, since standard SQL has no UNLOGGED tables,
-and run with the server's configuration (by default up to 2 parallel workers per
-query, chosen by the planner; the PL/Python UDF runs in one process). After the
-runs, each baseline's table is compared with HadathSQL's: they must have the same
+Both create a regular (logged) table, their default, and run in one process. After
+the runs, the baseline's table is compared with HadathSQL's: they must have the same
 (doc_id, term) pairs and the same weights (up to 1e-9); the number of differing rows
 is recorded as "<method>_mismatches", the largest difference as "<method>_max_abs_diff".
 
@@ -21,11 +18,7 @@ Memory: while a method runs, the private resident memory (RssAnon in
 /proc/<pid>/status) of its backend process is sampled every 0.1 s, and the peak over
 its runs is recorded as "<method>_mb" (Linux only; NA elsewhere). For the PL/Python
 UDF it includes the Python state (token lists, scikit-learn's vocabulary and count
-matrix), which is outside work_mem and shared_buffers. Parallel workers are separate
-processes and are not included.
-
-The stop-word table std_stopwords(word) is loaded from PostgreSQL's own English list
-(<sharedir>/tsearch_data/english.stop, located with pg_config; --stopwords overrides).
+matrix), which is outside work_mem and shared_buffers.
 
 Each method is run up to --reps times (median reported) while a run takes less than
 --rep-max seconds; slower runs are measured once. A run is stopped after --timeout
@@ -68,11 +61,10 @@ SIZES = {   # the doubling sequence of the clustering evaluation (driver_vs_plpy
     "synthetic_news": [25 * 2 ** i for i in range(15)],     # 25 .. 409,600
 }
 METHODS = {
-    "hadath": ("tfidf_sql", "SELECT hsql_create_tf_idf_tbl('sp_docs', 'doc_id', 'txt', 'tfidf_sql', true, false)"),
-    "standard": ("tfidf_std", (HERE / "tfidf_standard.sql").read_text()),
-    "plpython": ("tfidf_ply", "SELECT hsql_tfidf_plpython('sp_docs', 'doc_id', 'txt', 'tfidf_ply', true, false)"),
+    "hadath": ("tfidf_sql", "SELECT hsql_create_tf_idf_tbl('sp_docs', 'doc_id', 'txt', 'tfidf_sql', true)"),
+    "plpython": ("tfidf_ply", "SELECT hsql_tfidf_plpython('sp_docs', 'doc_id', 'txt', 'tfidf_ply', true)"),
 }
-BASELINES = ["standard", "plpython"]
+BASELINES = ["plpython"]
 HDR = (["setting", "n", "rows"] + [f"{m}_s" for m in METHODS] + [f"{m}_ratio" for m in BASELINES]
        + [f"{m}_mb" for m in METHODS]
        + [f"{m}_{c}" for m in BASELINES for c in ("rows", "mismatches", "max_abs_diff")]
@@ -95,21 +87,6 @@ def generate(setting, n):
     gen = [x for k, v in GEN[setting].items() for x in ("-v", f"{k}={v}")]
     psql("-v", f"n={n}", "-v", "topics=50", "-v", "seed=0.42", *gen, "-f", "gen_synthetic_data.sql")
     psql("-c", "VACUUM ANALYZE sp_docs")
-
-
-def load_stopwords(path):
-    words = sorted({w.strip() for w in Path(path).read_text().splitlines() if w.strip()})
-    with psycopg2.connect("") as conn, conn.cursor() as cur:
-        cur.execute("DROP TABLE IF EXISTS std_stopwords")
-        cur.execute("CREATE TABLE std_stopwords (word VARCHAR(64) PRIMARY KEY)")
-        cur.executemany("INSERT INTO std_stopwords VALUES (%s)", [(w,) for w in words])
-    print(f"loaded {len(words)} stop words from {path}")
-
-
-def stopword_file():
-    share = subprocess.run(["pg_config", "--sharedir"], capture_output=True, text=True,
-                           check=True).stdout.strip()
-    return Path(share) / "tsearch_data" / "english.stop"
 
 
 class MemSampler(threading.Thread):
@@ -196,11 +173,9 @@ def main():
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--rep-max", type=float, default=60)
     ap.add_argument("--timeout", type=int, default=3600)
-    ap.add_argument("--stopwords", help="stop-word file (default: PostgreSQL's english.stop)")
     ap.add_argument("--prefix", default="results_tfidf_comparison_")
     args = ap.parse_args()
 
-    load_stopwords(args.stopwords or stopword_file())
     for setting in args.settings:
         out = HERE / f"{args.prefix}{setting}.csv"
         done = set()

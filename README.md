@@ -45,7 +45,6 @@ Replace `hadathdb` with your database name. The script expects a database that d
 
 These are **not** part of `install.sql` but can be loaded separately when needed:
 
-- `tf_idf/iterative/tf_idf_itr.sql` — iterative TF-IDF builder (`hsql_create_tf_idf_tbl_itr`)
 - `cfunc/` — `hadathsql_c`, a C extension with `hsql_entropy_c` and `hsql_count_shared_terms_c`, C implementations of the two aggregates. They are faster, use less memory on large groups, and count terms in parallel workers, but they have to be compiled and installed on the database server, so they are not available where extensions cannot be installed, such as most managed PostgreSQL services. The SQL aggregates `hsql_entropy` and `hsql_count_shared_terms` need no compilation and remain available next to them. See [`cfunc/README.md`](cfunc/README.md).
 - Individual demo and test scripts under each module directory
 
