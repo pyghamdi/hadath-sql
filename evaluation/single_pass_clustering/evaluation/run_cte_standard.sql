@@ -6,7 +6,10 @@
 -- seeded with the document's full vector.
 -- State rows (i, kind, cid, term, w, cnt, did) after i documents:
 --   'T' centroid entry (cid, term, w)    'K' cluster size (cid, cnt)
---   'M' assignment (cid, did)            'S' sentinel (keeps the state non-empty)
+--   'S' sentinel (keeps the state non-empty)
+-- Iteration i also produces one row 'M' (cid, did), the assignment of document i. It
+-- is not part of the state: no later iteration reads it, so it is not carried over,
+-- and the final SELECT collects the 'M' rows of all iterations.
 -- Writes the assignments to cte_rows_out(did, cid). Threshold: psql variable :th.
 DROP TABLE IF EXISTS cte_rows_out;
 CREATE TABLE cte_rows_out AS
@@ -16,13 +19,13 @@ WITH RECURSIVE sp(i, kind, cid, term, w, cnt, did) AS (
   UNION ALL
   SELECT f.i + 1,
          CAST(CASE
-           WHEN k.n = 1 AND f.kind IN ('T', 'K', 'M', 'S') THEN f.kind
+           WHEN k.n = 1 AND f.kind IN ('T', 'K', 'S') THEN f.kind
            WHEN k.n = 1 AND f.kind = 'D' THEN 'T'
            WHEN k.n = 2 AND f.kind = 'S' THEN 'M'
            WHEN k.n = 3 AND f.kind = 'S' THEN 'K'
          END AS varchar(1)),
          CASE
-           WHEN k.n = 1 AND f.kind IN ('T', 'K', 'M', 'S') THEN f.cid
+           WHEN k.n = 1 AND f.kind IN ('T', 'K', 'S') THEN f.cid
            ELSE f.tcid
          END,
          CAST(f.term AS varchar(200)),
@@ -86,7 +89,7 @@ WITH RECURSIVE sp(i, kind, cid, term, w, cnt, did) AS (
     ) e
   ) f
   CROSS JOIN (VALUES (1), (2), (3)) AS k(n)
-  WHERE (k.n = 1 AND f.kind IN ('K', 'M', 'S'))
+  WHERE (k.n = 1 AND f.kind IN ('K', 'S'))
      OR (k.n = 1 AND f.kind = 'T'
          AND NOT (f.att = 1 AND f.cid = f.bestcid
                   AND (f.w * f.bestn + COALESCE(f.dw, 0.0)) / (f.bestn + 1.0) <= 0.0))
@@ -97,4 +100,4 @@ WITH RECURSIVE sp(i, kind, cid, term, w, cnt, did) AS (
      OR (k.n = 3 AND f.kind = 'S' AND f.att = 0)
 )
 SELECT did, cid FROM sp
-WHERE kind = 'M' AND i = (SELECT MAX(i) FROM sp);
+WHERE kind = 'M';
