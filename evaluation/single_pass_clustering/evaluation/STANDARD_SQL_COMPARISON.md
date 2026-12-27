@@ -42,10 +42,12 @@ alone at small sizes, and the driver against the PL/Python UDF at large sizes.
 | thresholds | 0.2, 0.4, 0.6, 0.8 | 0.2, 0.4, 0.6, 0.8 |
 | results | `results_cte_evaluation_*.csv` | `results_driver_vs_plpython_*.csv` |
 
-For the introduction of the paper, `motivation_cte.conf` runs the three methods at the
-same small points with no time limit (thresholds 0.2 and 0.8; tweets 100, 200, …,
-6,400; news 25, 50, …, 400), so that every method has a time at every size:
-`bash sweep.sh motivation_cte.conf` (results `results_motivation_cte_*.csv`).
+The table in the introduction of the paper (the CTE against the driver) uses the same two
+sweeps, at threshold 0.2 with 400, 1,600, and 6,400 tweets and 25, 100, and 400 news
+documents: the times of the CTE come from `results_cte_evaluation_*.csv`, those of the
+driver from `results_driver_vs_plpython_*.csv`. The separate sweep that measured it before
+(`motivation_cte.conf`, run on 2026-12-21 with the previous CTE) was removed with its
+results; it is in the repository's history (last in commit c6ab45e).
 
 - Datasets (`ABLATION.md`, *Datasets*) as in the ablation. Sizes double from one to the
   next, in one sequence per dataset shared by both sweeps and the ablation (tweets from
@@ -59,9 +61,9 @@ same small points with no time limit (thresholds 0.2 and 0.8; tweets 100, 200, �
   `ANALYZE`); its assignments are written into `cte_rows_out`. For the PL/Python UDF it
   includes reading its input and writing the three output tables. Not included: building
   the weights table `sp_tfidf`, which is shared by all methods.
-- Time limit: no run is stopped (`TIMEOUT=0`). A method whose run takes one hour or more
-  in `cte_evaluation.conf` (`TIME_LIMIT=3600`), or two hours or more in
-  `driver_vs_plpython.conf` (`TIME_LIMIT=7200`), or fails (e.g. out of memory), is not
+- Time limit: no run is stopped (`TIMEOUT=0`). A method whose run takes two hours or more
+  (`TIME_LIMIT=7200` in both `cte_evaluation.conf` and `driver_vs_plpython.conf`), or
+  fails (e.g. out of memory), is not
   run at the larger sizes of the same dataset and threshold; the run that crossed the
   limit is recorded with its full time. With quadratic growth, that last run can take
   up to about four times the limit.
@@ -155,7 +157,7 @@ smaller size). Times are seconds of clustering.
 <!-- RESULTS:BEGIN -->
 ### Large sizes: HadathSQL driver against PL/Python UDF
 
-Settings in driver_vs_plpython.conf. (s): clustering time; (MB): peak private memory (RssAnon) of the method's server process. No run is stopped; a method whose run took one hour or more was not run at larger sizes. Median of up to 3 runs per point (single run when a run takes 60 s or more).
+Settings in driver_vs_plpython.conf. (s): clustering time; (MB): peak private memory (RssAnon) of the method's server process. No run is stopped; a method whose run took two hours or more was not run at larger sizes. Median of up to 3 runs per point (single run when a run takes 60 s or more).
 
 #### Synthetic-Tweets
 

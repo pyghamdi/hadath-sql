@@ -11,7 +11,8 @@ here.
 2026-10-26), the pilot, and the preliminary laptop runs with the drivers that preceded
 the HadathSQL driver were measured with earlier code. Their results files and the
 sections of this file that described them were removed, since the ablation will be
-re-run; they are in the repository's history (last in commit f18dd00).
+re-run; they are in the repository's history (last in commit f18dd00). The diagnosis is
+not repeated, and its script was removed too (last in commit c6ab45e).
 
 ## Design
 
@@ -49,7 +50,7 @@ cluster), stored norms, and the statistics refresh during the pass.
   single run when a run takes 60 s or more.
 - Time limit: 30 minutes per run (`statement_timeout`). Within a (dataset, threshold)
   series, a driver that hits the limit is not run at larger sizes. The variant without
-  all three is expected to hit it early at threshold 0 (one growing cluster).
+  all three is expected to hit it early at threshold 0.2 (few, large clusters).
 - Correctness: after each point, the number of documents whose cluster differs from
   the HadathSQL driver's, summed over the variants (column mismatches; expected 0).
 - Load: the machine's 1-minute load average at the start and end of each point
@@ -59,7 +60,8 @@ cluster), stored norms, and the statistics refresh during the pass.
 
 **Parameters** (`ablation.conf`):
 - Datasets: Synthetic-Tweets and Synthetic-News (see *Datasets* below).
-- Thresholds: 0, 0.2, 0.4, 0.6, 0.8, 1.
+- Thresholds: 0.2, 0.4, 0.6, 0.8, as in the comparison (the driver rejects 0, and 1 gives
+  the same clusters as 0.8, one per document, on both datasets).
 - Documents, doubling from one size to the next, so that the time ratio between
   neighboring sizes shows the growth rate (about 2: linear; about 4: quadratic), in the
   sequence shared with the comparison (`STANDARD_SQL_COMPARISON.md`):

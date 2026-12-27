@@ -77,7 +77,7 @@ def ablation_tables():
 
 def comparison_tables():
     mem = (" (s): clustering time; (MB): peak private memory (RssAnon) of the method's server process."
-           " No run is stopped; a method whose run took one hour or more was not run at larger sizes. ")
+           " No run is stopped; a method whose run took two hours or more was not run at larger sizes. ")
     out = section("results_cte_evaluation_", SMALL, "Small sizes: Standard SQL CTE (driver as the correctness reference)",
                   "Settings in cte_evaluation.conf." + mem + NOTE3)
     out += section("results_driver_vs_plpython_", LARGE, "Large sizes: HadathSQL driver against PL/Python UDF",

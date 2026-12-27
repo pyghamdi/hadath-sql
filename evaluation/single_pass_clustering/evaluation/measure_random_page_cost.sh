@@ -53,10 +53,9 @@ probe() {
   local p=$1 rpc=$2 d=$3 q plan
   q="WITH a AS (SELECT term, weight FROM sp_tfidf WHERE doc_id = \$1),
        a_norm AS (SELECT SQRT(COALESCE(SUM(weight * weight), 0.0)) AS norm FROM a),
-       dot_val AS (SELECT b.cid, SUM(a.weight * b.weight) AS prod FROM a JOIN ${p}_summed_centroids b ON a.term = b.term GROUP BY b.cid),
-       candidates AS (SELECT cid, prod FROM dot_val UNION ALL SELECT MAX(cid), NULL FROM ${p}_summed_centroids)
+       dot_val AS (SELECT b.cid, SUM(a.weight * b.weight) AS prod FROM a JOIN ${p}_summed_centroids b ON a.term = b.term GROUP BY b.cid)
      SELECT c.cid, COALESCE(c.prod / NULLIF(a_norm.norm * SQRT(r.sum_sq_norm), 0.0), 0.0) AS sim
-     FROM candidates c JOIN ${p}_clusters r ON r.cid = c.cid CROSS JOIN a_norm
+     FROM dot_val c JOIN ${p}_clusters r ON r.cid = c.cid CROSS JOIN a_norm
      ORDER BY sim DESC, c.cid DESC LIMIT 1"
   local runs=()
   for i in 1 2 3 4 5 6; do runs+=(-c "EXECUTE q($d)"); done
