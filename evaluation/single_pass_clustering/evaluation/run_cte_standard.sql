@@ -11,6 +11,14 @@
 -- is not part of the state: no later iteration reads it, so it is not carried over,
 -- and the final SELECT collects the 'M' rows of all iterations.
 -- Writes the assignments to cte_rows_out(doc_id, cid). Threshold: psql variable :th.
+-- The threshold must be in (0, 1], as in the driver (0 would put every document in
+-- the first cluster). The scripts run with ON_ERROR_STOP, so the failing SELECT stops.
+SELECT (:th > 0 AND :th <= 1) AS th_ok \gset
+\if :th_ok
+\else
+  \warn 'threshold must be in (0, 1]'
+  SELECT 1 / 0 AS threshold_out_of_range;
+\endif
 DROP TABLE IF EXISTS cte_rows_out;
 CREATE TABLE cte_rows_out AS
 WITH RECURSIVE sp(i, kind, cid, term, w, cnt, doc_id) AS (

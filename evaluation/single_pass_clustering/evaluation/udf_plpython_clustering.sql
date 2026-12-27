@@ -29,7 +29,8 @@ The clustering follows the driver rule by rule:
     an empty vector;
   - candidates: the clusters whose centroid shares a term with the document (a
     dictionary from each term to those clusters, the counterpart of the driver's
-    term index), plus the newest cluster with similarity 0;
+    term index); a document that shares no term with any cluster starts a new one;
+  - the threshold must be in (0, 1], as in the driver;
   - similarity: dot / (||doc|| * sqrt(sum_sq_norm)), 0 when either norm is 0;
   - the highest similarity wins, ties to the newest cluster (highest cid); the
     document joins it if the similarity reaches the threshold (>=), otherwise it
@@ -69,6 +70,9 @@ import math
 FETCH_ROWS = 10000      # rows per fetch from the input cursor
 WRITE_ROWS = 100000     # rows per INSERT of the output
 
+if threshold is None or not 0.0 < threshold <= 1.0:
+    plpy.error("threshold must be in (0, 1], not %s" % threshold)
+
 q = plpy.quote_ident
 clusters_tbl = output_tbl + "_clusters"
 centroid_tbl = output_tbl + "_summed_centroids"
@@ -98,12 +102,10 @@ def add(doc_id, doc):
         for term, w in doc:
             for cid in term_index.get(term, ()):
                 dots[cid] = dots.get(cid, 0.0) + w * centroids[cid - 1][term]
-        newest = len(centroids)
-        best_cid, best_sim = newest, -math.inf
-        for cid in list(dots) + [newest]:
-            prod = dots.get(cid)
+        best_sim = -math.inf
+        for cid, prod in dots.items():
             denom = doc_norm * math.sqrt(sum_sq[cid - 1])
-            sim = prod / denom if prod is not None and denom != 0.0 else 0.0
+            sim = prod / denom if denom != 0.0 else 0.0
             if sim > best_sim or (sim == best_sim and cid > best_cid):
                 best_cid, best_sim = cid, sim
         if not best_sim >= threshold:
