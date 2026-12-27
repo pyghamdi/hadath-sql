@@ -541,13 +541,12 @@ BEGIN
         EXECUTE format('EXECUTE hsql_spc_add_document(%s, %s)', assigned_cluster_id, doc_id);
         doc_count := doc_count + 1;
 
-        -- The cluster and centroid tables grow from empty during the pass. When the pass
-        -- is one transaction (commit_every = 0), autovacuum neither sees their rows nor
-        -- learns of the change until the pass ends; when it commits, autovacuum visits
-        -- each table at most once a minute (autovacuum_naptime) and analyzes it only
-        -- after enough changes, so at the start of the pass, while the tables grow
-        -- fastest relative to their size, it lags behind. ANALYZE runs inside the
-        -- transaction. Without it, the planner keeps planning for (nearly) empty tables
+        -- The cluster and centroid tables grow from empty during the pass, and
+        -- autovacuum does not analyze them until the pass ends, even when it commits:
+        -- autovacuum decides from the counts of changed rows that sessions report, and
+        -- a session reports them only when it goes idle between statements, which a
+        -- CALL running the whole pass never does (observed on PostgreSQL 18.6). ANALYZE
+        -- runs inside the transaction and sees its rows. Without it, the planner keeps planning for (nearly) empty tables
         -- and, once the centroid table is large, chooses (and the prepared statements
         -- keep) a plan that scans the whole centroid table for every document instead
         -- of using the term index. Refreshing the statistics each time the number of
