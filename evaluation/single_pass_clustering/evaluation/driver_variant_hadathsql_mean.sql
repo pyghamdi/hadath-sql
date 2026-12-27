@@ -107,6 +107,11 @@ BEGIN
     IF commit_every IS NULL OR commit_every < 0 THEN
         RAISE EXCEPTION 'commit_every must be 0 (never commit) or positive, not %', commit_every;
     END IF;
+    -- A threshold of 0 would put every document in the first cluster, since no
+    -- cosine similarity of non-negative weights is below 0.
+    IF threshold IS NULL OR threshold <= 0 OR threshold > 1 THEN
+        RAISE EXCEPTION 'threshold must be in (0, 1], not %', threshold;
+    END IF;
 
     -- Prepared statements live for the whole session; drop any left behind by an
     -- earlier call that failed before it could deallocate them.
@@ -155,8 +160,9 @@ BEGIN
     --   sim     = cosine similarity using the standard dot/norm formula above.
     -- The query returns (cid, sim) of the single best cluster (LIMIT 1), with
     -- ties broken by larger cid (most recently created cluster) for determinism.
-    -- The newest cluster that has a centroid is always a candidate (with
-    -- similarity 0), so the result is the same as when every cluster is scored.
+    -- When the document shares no term with any cluster, the query returns no row
+    -- and the document opens a new cluster; with threshold > 0 that is what scoring
+    -- every cluster (all at similarity 0) would also do.
     best_cluster_query := format(
         'WITH a AS (                       -- document vector
              SELECT term, weight
@@ -172,24 +178,18 @@ BEGIN
              FROM a
              JOIN %I b ON a.term = b.term
              GROUP BY b.cid
-         ),
-         candidates AS (
-             SELECT cid, prod FROM dot_val
-             UNION ALL
-             SELECT MAX(cid), NULL FROM %I  -- newest cluster, similarity 0
          )
          SELECT c.cid,
                 COALESCE(
                     c.prod / NULLIF(a_norm.norm * r.norm, 0.0),
                     0.0
                 ) AS sim
-         FROM candidates c
+         FROM dot_val c
          JOIN %I r ON r.cid = c.cid
          CROSS JOIN a_norm
          ORDER BY sim DESC, c.cid DESC
          LIMIT 1',
         tfidf_tbl,
-        centroid_tbl,
         centroid_tbl,
         clusters_tbl
     );
@@ -280,7 +280,8 @@ BEGIN
             INTO most_similar_cluster_id, max_similarity;
         END IF;
 
-        -- COALESCE guards against NULL (no cluster yet, or all-zero norms).
+        -- NULL: no cluster yet, no cluster shares a term with the document, or
+        -- all-zero norms; COALESCE treats it as similarity 0.
         IF most_similar_cluster_id IS NOT NULL
            AND COALESCE(max_similarity, 0.0) >= threshold THEN
             -- Attach to the most similar cluster.
